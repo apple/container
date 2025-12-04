@@ -28,12 +28,29 @@ extension Application {
             abstract: "Remove all stopped containers"
         )
 
+        @Flag(name: .shortAndLong, help: "Do not prompt for confirmation")
+        var force = false
+
         @OptionGroup
         public var logOptions: Flags.Logging
 
         public func run() async throws {
             let client = ContainerClient()
             let containersToPrune = try await client.list().filter { $0.status == .stopped }
+
+            if containersToPrune.isEmpty {
+                print("No stopped containers to remove")
+                return
+            }
+
+            if !force {
+                print("WARNING! This will remove all stopped containers.")
+                print("Are you sure you want to continue? [y/N] ", terminator: "")
+                guard let response = readLine()?.lowercased(), response == "y" || response == "yes" else {
+                    print("Cancelled")
+                    return
+                }
+            }
 
             var prunedContainerIds = [String]()
             var totalSize: UInt64 = 0

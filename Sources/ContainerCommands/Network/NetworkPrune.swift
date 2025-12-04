@@ -26,6 +26,9 @@ extension Application.NetworkCommand {
             abstract: "Remove networks with no container connections"
         )
 
+        @Flag(name: .shortAndLong, help: "Do not prompt for confirmation")
+        var force = false
+
         @OptionGroup
         public var logOptions: Flags.Logging
 
@@ -43,6 +46,20 @@ extension Application.NetworkCommand {
 
             let networksToPrune = allNetworks.filter { network in
                 !network.isBuiltin && !networksInUse.contains(network.id)
+            }
+
+            if networksToPrune.isEmpty {
+                print("No unused networks to remove")
+                return
+            }
+
+            if !force {
+                print("WARNING! This will remove all networks not used by at least one container.")
+                print("Are you sure you want to continue? [y/N] ", terminator: "")
+                guard let response = readLine()?.lowercased(), response == "y" || response == "yes" else {
+                    print("Cancelled")
+                    return
+                }
             }
 
             var prunedNetworks = [String]()

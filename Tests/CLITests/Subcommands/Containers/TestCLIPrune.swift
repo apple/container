@@ -29,7 +29,7 @@ class TestCLIPruneCommand: CLITest {
             throw CLIError.executionFailed("container prune failed: \(error)")
         }
 
-        #expect(output.contains("Reclaimed Zero KB in disk space"), "should show no containers message")
+        #expect(output.contains("No stopped containers to remove"), "should show no containers message")
     }
 
     @Test func testContainerPruneStoppedContainers() throws {
@@ -72,7 +72,7 @@ class TestCLIPruneCommand: CLITest {
             Thread.sleep(forTimeInterval: 0.2)
         }
 
-        let (_, output, error, status) = try run(arguments: ["prune"])
+        let (_, output, error, status) = try run(arguments: ["prune", "--force"])
 
         if status != 0 {
             throw CLIError.executionFailed("container prune failed: \(error)")
