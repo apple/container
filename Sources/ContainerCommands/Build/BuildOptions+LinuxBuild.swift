@@ -27,6 +27,7 @@ import ContainerizationOS
 import Foundation
 import Logging
 import NIO
+import SystemPackage
 import TerminalProgress
 
 extension BuildOptions {
@@ -71,6 +72,9 @@ extension BuildOptions {
             return URL(fileURLWithPath: filepath, relativeTo: .currentDirectory()).path
         case .none:
             guard let defaultDockerfile = try BuildFile.resolvePath(contextDir: contextDir) else {
+                if Self.isPermissionDenied(FilePath(contextDir).appending("Dockerfile")) {
+                    throw ValidationError("cannot read context dir \(contextDir): permission denied")
+                }
                 throw ValidationError("dockerfile not found in context dir")
             }
 
