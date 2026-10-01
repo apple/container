@@ -1587,7 +1587,7 @@ container system dns list [--format <format>] [--quiet] [--debug]
 
 ### `container system kernel set`
 
-Installs or updates the Linux kernel used by the container runtime on macOS hosts.
+Installs or updates the Linux kernel used by the container runtime on macOS hosts. With `--force`, an installed kernel with the same name is replaced only after the new one has been copied, so a failed copy leaves it in place.
 
 **Usage**
 
