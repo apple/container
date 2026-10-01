@@ -34,12 +34,15 @@ public struct ImageResource: ManagedResource {
         public let size: Int64
         /// The OCI image config for this variant.
         public let config: ContainerizationOCI.Image
+        /// The digest of this variant's image config, also known as the image ID.
+        public let configDigest: String
 
-        public init(platform: Platform, digest: String, size: Int64, config: ContainerizationOCI.Image) {
+        public init(platform: Platform, digest: String, size: Int64, config: ContainerizationOCI.Image, configDigest: String) {
             self.platform = platform
             self.digest = digest
             self.size = size
             self.config = config
+            self.configDigest = configDigest
         }
     }
 
