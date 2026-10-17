@@ -89,6 +89,11 @@ public struct Application: AsyncLoggableCommand {
     )
 
     public static func main() async throws {
+        try await runCLI()
+    }
+
+    // Use an explicit entry point to avoid selecting ArgumentParser's inherited main overload.
+    public static func runCLI() async throws {
         restoreCursorAtExit()
 
         #if DEBUG
