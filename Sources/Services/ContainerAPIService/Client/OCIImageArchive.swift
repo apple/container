@@ -21,15 +21,15 @@ import ContainerizationOCI
 import Foundation
 import SystemPackage
 
-enum OCIImageArchive {
+package enum OCIImageArchive {
     /// The annotations that name an image in an archive's top-level index.
-    static let nameAnnotationKeys = [
+    package static let nameAnnotationKeys = [
         AnnotationKeys.openContainersImageName,
         AnnotationKeys.containerdImageName,
         AnnotationKeys.containerizationImageName,
     ]
 
-    static func create(
+    package static func create(
         from rootfsArchive: URL,
         in temporaryDirectory: URL,
         reference: String,
@@ -96,7 +96,7 @@ enum OCIImageArchive {
 
 extension OCIImageArchive {
     /// Returns every image name declared in the archive's top-level index.
-    static func imageNames(in archive: URL) throws -> [String] {
+    package static func imageNames(in archive: URL) throws -> [String] {
         try indexes(in: archive)
             .flatMap { $0.manifests }
             .flatMap { descriptor in nameAnnotationKeys.compactMap { descriptor.annotations?[$0] } }
@@ -108,7 +108,7 @@ extension OCIImageArchive {
     /// looked at the first `index.json` could see a different index than the one that
     /// gets loaded. This returns all of them. Linked entries are rejected; the loader
     /// doesn't read a linked `index.json` either.
-    static func indexes(in archive: URL) throws -> [ContainerizationOCI.Index] {
+    package static func indexes(in archive: URL) throws -> [ContainerizationOCI.Index] {
         let reader = try ArchiveReader(file: archive)
         var indexes: [ContainerizationOCI.Index] = []
         for (entry, dataReader) in reader.makeStreamingIterator() {
