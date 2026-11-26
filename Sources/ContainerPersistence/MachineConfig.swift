@@ -85,7 +85,7 @@ public struct MachineConfig: Codable, Sendable {
         homeMount: HomeMountOption?,
         virtualization: Bool?,
         kernelPath: FilePath?,
-        initImage: String? = nil
+        initImage: String?
     ) throws {
         self.cpus = cpus ?? Self.defaultCPUs
         self.memory = memory ?? Self.defaultMemory
@@ -181,13 +181,14 @@ extension MachineConfig {
         }
 
         // Empty string explicitly clears the init image override; absent key leaves it unchanged.
-        let initImage = try kwargs["init-image"].map { raw -> String? in
-            guard !raw.isEmpty else { return nil }
-            guard (try? Reference.parse(raw)) != nil else {
-                throw ContainerizationError(.invalidArgument, message: "invalid init image reference '\(raw)'")
-            }
-            return raw
-        } ?? self.initImage
+        let initImage =
+            try kwargs["init-image"].map { raw -> String? in
+                guard !raw.isEmpty else { return nil }
+                guard (try? Reference.parse(raw)) != nil else {
+                    throw ContainerizationError(.invalidArgument, message: "invalid init image reference '\(raw)'")
+                }
+                return raw
+            } ?? self.initImage
 
         return try .init(
             cpus: cpus ?? self.cpus,
