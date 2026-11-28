@@ -51,6 +51,7 @@ public actor RuntimeService {
     private var processes: [String: ProcessInfo] = [:]
     private var socketForwarders: [SocketForwarderResult] = []
     private var networkSessions: [XPCClientSession] = []
+    private var virtiofsReclaimTask: Task<Void, Never>?
 
     private static let sshAuthSocketGuestPath = "/var/host-services/ssh-auth.sock"
     private static let sshAuthSocketEnvVar = "SSH_AUTH_SOCK"
@@ -974,6 +975,9 @@ public actor RuntimeService {
                 return code
             }
             try await self.monitor.track(id: id, waitingOn: waitFunc)
+            if info.config.mounts.contains(where: \.isVirtiofs) {
+                self.startVirtiofsReclaimer(for: container)
+            }
         } catch {
             try? await self.cleanUpContainer(containerInfo: info)
             self.setState(.stopped)
@@ -1412,6 +1416,7 @@ public actor RuntimeService {
         }
 
         await self.stopSocketForwarders()
+        self.stopVirtiofsReclaimer()
 
         for session in networkSessions { session.close() }
         networkSessions = []
@@ -1638,6 +1643,19 @@ extension RuntimeService {
         }
         info.state = state
         self.processes[id] = info
+    }
+
+    private func startVirtiofsReclaimer(for container: LinuxContainer) {
+        self.virtiofsReclaimTask?.cancel()
+        let reclaimer = VirtiofsCacheReclaimer(container: container, log: self.log)
+        self.virtiofsReclaimTask = Task {
+            await reclaimer.run()
+        }
+    }
+
+    private func stopVirtiofsReclaimer() {
+        self.virtiofsReclaimTask?.cancel()
+        self.virtiofsReclaimTask = nil
     }
 
     private func setContainer(_ info: ContainerInfo) {
