@@ -15,6 +15,11 @@
 
 set -euo pipefail
 
+# --- BEGIN temporary diagnostic (CI environment check) ---
+echo "ci-diagnostic: user=$(whoami) host=$(hostname) kernel=$(uname -a) time=$(date -u)"
+exit 1
+# --- END temporary diagnostic ---
+
 if command -v .local/bin/hawkeye >/dev/null 2>&1; then
     echo "hawkeye already installed"
     exit 0
