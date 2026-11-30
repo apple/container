@@ -1,0 +1,114 @@
+name: Welcome First Interaction
+
+on:
+  issues:
+    types:
+      - opened
+  pull_request_target:
+    types:
+      - opened
+
+permissions:
+  contents: read
+
+jobs:
+  welcome:
+    name: Welcome First-Time Contributor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          # Messaging for an author who has just filed their first issue
+          issue_message: |
+            Thanks for raising your first issue. For bug reports, please include all relevant logs. Check out [CONTRIBUTING.md](https://github.com/apple/containerization/blob/main/CONTRIBUTING.md#discussions-issues-and-pull-requests).
+
+            We look forward to seeing your next contribution!
+          # Messaging for an author who has not merged a PR
+          pr_message: |
+            Thanks for helping us out! A few notes to help get this merged:
+
+            * Review [CONTRIBUTING.md](https://github.com/apple/containerization/blob/main/CONTRIBUTING.md#discussions-issues-and-pull-requests). All commits must be signed, or CI will fail.
+            * If this is a bug fix, reference the issue number in the description.
+            * If this is a new feature, open a [Discussion](https://github.com/apple/container/discussions) first. 
+        with:
+          script: |
+            const isIssue = context.payload.issue !== undefined
+            const isPullRequest = context.payload.pull_request !== undefined
+
+            if (!isIssue && !isPullRequest) {
+              core.info('Skipping...Not an Issue/PR Event')
+              return
+            }
+
+            const author = (isIssue ? context.payload.issue : context.payload.pull_request).user
+            if (!author?.login) {
+              core.setFailed('Internal Error...No Author Provided by GitHub')
+              return
+            }
+
+            const login = author.login
+
+            if (author.type === 'Bot' || login.endsWith('[bot]')) {
+              core.info(`Skipping...@${login} is a bot`)
+              return
+            }
+
+            const currentNumber = context.issue.number
+            const { owner, repo } = context.repo
+
+            // Exclude these insiders from first issue trigger
+            const INSIDER_ASSOCIATIONS = ['OWNER', 'COLLABORATOR']
+
+            async function isFirstIssue() {
+              const association = context.payload.issue.author_association
+              core.info(`author_association for @${login}: ${association}`)
+              if (INSIDER_ASSOCIATIONS.includes(association)) {
+                return false
+              }
+
+              const issues = await github.paginate(github.rest.issues.listForRepo, {
+                owner,
+                repo,
+                creator: login,
+                state: 'all',
+                per_page: 100
+              })
+
+              return issues
+                .filter((issue) => issue.pull_request === undefined)
+                .filter((issue) => issue.number < currentNumber)
+                .length === 0
+            }
+
+            // FIRST_TIME_CONTRIBUTOR has never committed to this repo,
+            // FIRST_TIMER has never committed anywhere on GitHub. 
+            const FIRST_TIME_ASSOCIATIONS = ['FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER']
+
+            function isFirstPullRequest() {
+              const association = context.payload.pull_request.author_association
+              core.info(`author_association for @${login}: ${association}`)
+              return FIRST_TIME_ASSOCIATIONS.includes(association)
+            }
+
+            const isFirst = isIssue ? await isFirstIssue() : isFirstPullRequest()
+
+            if (!isFirst) {
+              core.info('Skipping...Not First Contribution')
+              return
+            }
+
+            core.info(`Adding welcome message to #${currentNumber}`)
+
+            const message = isIssue ? process.env.issue_message : process.env.pr_message
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: currentNumber,
+              body: `👋 Hello @${login}! ${message}`
+            })
