@@ -26,22 +26,22 @@ struct VolumeJournalConfigTests {
     @Test("Parse ordered mode without size")
     func parseOrderedModeOnly() throws {
         let config = try VolumesService.parseJournalConfig("ordered")
-        #expect(config.defaultMode == .ordered)
-        #expect(config.size == nil)
+        #expect(config?.defaultMode == .ordered)
+        #expect(config?.size == nil)
     }
 
     @Test("Parse writeback mode without size")
     func parseWritebackModeOnly() throws {
         let config = try VolumesService.parseJournalConfig("writeback")
-        #expect(config.defaultMode == .writeback)
-        #expect(config.size == nil)
+        #expect(config?.defaultMode == .writeback)
+        #expect(config?.size == nil)
     }
 
     @Test("Parse journal mode without size")
     func parseJournalModeOnly() throws {
         let config = try VolumesService.parseJournalConfig("journal")
-        #expect(config.defaultMode == .journal)
-        #expect(config.size == nil)
+        #expect(config?.defaultMode == .journal)
+        #expect(config?.size == nil)
     }
 
     // MARK: - Valid mode:size inputs
@@ -49,32 +49,48 @@ struct VolumeJournalConfigTests {
     @Test("Parse ordered mode with mebibyte size")
     func parseOrderedWithMebibyteSize() throws {
         let config = try VolumesService.parseJournalConfig("ordered:128m")
-        #expect(config.defaultMode == .ordered)
-        #expect(config.size == 128 * 1024 * 1024)
+        #expect(config?.defaultMode == .ordered)
+        #expect(config?.size == 128 * 1024 * 1024)
     }
 
     @Test("Parse writeback mode with gibibyte size")
     func parseWritebackWithGibibyteSize() throws {
         let config = try VolumesService.parseJournalConfig("writeback:1g")
-        #expect(config.defaultMode == .writeback)
-        #expect(config.size == 1024 * 1024 * 1024)
+        #expect(config?.defaultMode == .writeback)
+        #expect(config?.size == 1024 * 1024 * 1024)
     }
 
     @Test("Parse journal mode with kibibyte size")
     func parseJournalWithKibibyteSize() throws {
         let config = try VolumesService.parseJournalConfig("journal:64m")
-        #expect(config.defaultMode == .journal)
-        #expect(config.size == 64 * 1024 * 1024)
+        #expect(config?.defaultMode == .journal)
+        #expect(config?.size == 64 * 1024 * 1024)
+    }
+
+    // MARK: - Disabled journaling
+
+    @Test("Parse 'none' disables journaling")
+    func parseNoneModeDisablesJournal() throws {
+        let config = try VolumesService.parseJournalConfig("none")
+        #expect(config == nil)
+    }
+
+    @Test("Parse 'none' with a size throws")
+    func parseNoneModeWithSizeThrows() {
+        #expect(throws: (any Error).self) {
+            _ = try VolumesService.parseJournalConfig("none:64m")
+        }
+    }
+
+    // MARK: - Default
+
+    @Test("Default journal configuration is ordered")
+    func defaultJournalConfigurationIsOrdered() {
+        #expect(VolumesService.defaultJournalConfig.defaultMode == .ordered)
+        #expect(VolumesService.defaultJournalConfig.size == nil)
     }
 
     // MARK: - Invalid mode
-
-    @Test("Invalid mode 'none' throws")
-    func parseNoneModeThrows() {
-        #expect(throws: (any Error).self) {
-            _ = try VolumesService.parseJournalConfig("none")
-        }
-    }
 
     @Test("Unrecognised mode throws")
     func parseUnrecognisedModeThrows() {
