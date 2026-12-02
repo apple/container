@@ -31,6 +31,66 @@ extension ClusterHelper {
             .appending(".kube")
     }
 
+    // The kubeconfig holds sensitive information, so the directory and file should be owner-only.
+    private static let kubeconfigDirMode = 0o700
+    private static let kubeconfigFileMode: mode_t = 0o600
+
+    /// Creates `dir` owner-only when absent, and leaves an existing directory untouched. Symlinks
+    /// are followed.
+    private static func ensureKubeconfigDirectory(_ dir: FilePath) throws {
+        guard !FileManager.default.fileExists(atPath: dir.string) else { return }
+        try FileManager.default.createDirectory(
+            atPath: dir.string, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: kubeconfigDirMode])
+    }
+
+    /// Atomically writes `contents` to `path` with owner-only (0600) permissions.
+    private static func writeKubeconfig(_ contents: String, to path: FilePath) throws {
+        let dir = path.removingLastComponent()
+        try ensureKubeconfigDirectory(dir)
+
+        let tempPath = dir.appending(".config.\(UUID().uuidString).tmp")
+        let fd: FileDescriptor
+        do {
+            fd = try FileDescriptor.open(
+                tempPath, .writeOnly,
+                options: [.create, .exclusiveCreate, .closeOnExec],
+                permissions: FilePermissions(rawValue: kubeconfigFileMode))
+        } catch {
+            throw ContainerizationError(
+                .internalError, message: "could not create temporary kubeconfig at \(tempPath): \(error)")
+        }
+        do {
+            try fd.closeAfter {
+                _ = try fd.writeAll(contents.utf8)
+                try flushToStableStorage(fd)
+            }
+        } catch {
+            try? FileManager.default.removeItem(atPath: tempPath.string)
+            throw ContainerizationError(.internalError, message: "could not write kubeconfig: \(error)")
+        }
+        guard rename(tempPath.string, path.string) == 0 else {
+            let err = Errno(rawValue: errno)
+            try? FileManager.default.removeItem(atPath: tempPath.string)
+            throw ContainerizationError(
+                .internalError, message: "could not move kubeconfig into place at \(path): \(err)")
+        }
+    }
+
+    /// Flushes `fd`'s data to stable storage.
+    ///
+    /// fsync(2) only pushes data from the OS cache to the drive, where it can still sit in the drive's volatile write
+    /// cache and be lost on power failure. Therefore, prefer F_FULLFSYNC and fall back to fsync(2) only where
+    /// F_FULLFSYNC is unsupported (e.g. network/virtiofs mounts).
+    private static func flushToStableStorage(_ fd: FileDescriptor) throws {
+        if fcntl(fd.rawValue, F_FULLFSYNC) == 0 { return }
+        let code = errno
+        guard code == ENOTSUP || code == ENOTTY || code == EINVAL || code == ENODEV else {
+            throw Errno(rawValue: code)
+        }
+        guard fsync(fd.rawValue) == 0 else { throw Errno(rawValue: errno) }
+    }
+
     static func fetchConfig(containerId: String, client: ContainerClient, log: Logger) async throws -> KubeConfig {
         log.info("Fetching kubeconfig", metadata: ["cluster": "\(containerId)"])
 
@@ -152,9 +212,6 @@ extension ClusterHelper {
         let path = targetPath ?? resolveKubeconfigMergePath()
         log.info("Writing kubeconfig", metadata: ["cluster": "\(containerId)", "path": "\(path)"])
 
-        let targetDir = path.removingLastComponent()
-        try FileManager.default.createDirectory(atPath: targetDir.string, withIntermediateDirectories: true)
-
         var existing: KubeConfig
         do {
             existing = try loadKubeConfig(at: path)
@@ -177,7 +234,7 @@ extension ClusterHelper {
         }
 
         let output = try YAMLEncoder().encode(existing)
-        try output.write(toFile: path.string, atomically: true, encoding: .utf8)
+        try writeKubeconfig(output, to: path)
     }
 
     static func removeConfig(containerId: String, log: Logger) throws {
@@ -211,6 +268,6 @@ extension ClusterHelper {
         }
 
         let output = try YAMLEncoder().encode(updated)
-        try output.write(toFile: path.string, atomically: true, encoding: .utf8)
+        try writeKubeconfig(output, to: path)
     }
 }

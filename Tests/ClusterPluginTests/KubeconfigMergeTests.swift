@@ -440,6 +440,71 @@ struct MergeConfigTests {
     }
 }
 
+// MARK: - file-permission behavior
+
+private func mode(ofItemAtPath path: String) throws -> Int {
+    let attrs = try FileManager.default.attributesOfItem(atPath: path)
+    #expect(attrs[.posixPermissions] != nil)
+    return (attrs[.posixPermissions] as? NSNumber)?.intValue ?? -1
+}
+
+@Suite("ClusterHelper.mergeConfig permissions")
+struct MergeConfigPermissionTests {
+
+    @Test func newKubeconfigIsOwnerOnly() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)
+    }
+
+    @Test func existingWorldReadableKubeconfigIsTightened() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try encode(makeConfig(clusterName: "old")).write(toFile: path.string, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.string)
+        #expect(try mode(ofItemAtPath: path.string) == 0o644)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)
+    }
+
+    @Test func createdDirectoryIsOwnerOnly() throws {
+        let base = FilePath(FileManager.default.temporaryDirectory.path)
+            .appending("kubeconfig-test-\(UUID().uuidString)")
+        let dir = base.appending(".kube")
+        let path = dir.appending("config")
+        defer { try? FileManager.default.removeItem(atPath: base.string) }
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: dir.string) == 0o700)
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)
+    }
+
+    @Test func existingDirectoryModeIsLeftUntouched() throws {
+        let dir = FilePath(FileManager.default.temporaryDirectory.path)
+            .appending("kubeconfig-test-\(UUID().uuidString)")
+        let path = dir.appending("config")
+        defer { try? FileManager.default.removeItem(atPath: dir.string) }
+
+        // A pre-existing directory (e.g. a user-chosen location) is not re-permissioned.
+        try FileManager.default.createDirectory(
+            atPath: dir.string, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o755])
+        #expect(try mode(ofItemAtPath: dir.string) == 0o755)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: dir.string) == 0o755)  // left as-is
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)  // file still owner-only
+    }
+}
+
 // MARK: - env-dependent tests
 // Both suites mutate the KUBECONFIG environment variable; wrap them in a
 // common .serialized parent so they cannot race against each other.
@@ -540,6 +605,18 @@ struct KubeconfigEnvTests {
                 #expect(!result.clusters.contains { $0.name == "dev" })
                 #expect(result.users.count == 1)
                 #expect(result.contexts.count == 1)
+            }
+        }
+
+        @Test func tightensPermissions() throws {
+            try withKubeconfig(makeConfig(clusterName: "dev")) {
+                let path = ClusterHelper.resolveKubeconfigMergePath()
+                // Simulate a world-readable file left by a vulnerable release.
+                try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.string)
+
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+
+                #expect(try mode(ofItemAtPath: path.string) == 0o600)  // remove path also owner-only
             }
         }
 
