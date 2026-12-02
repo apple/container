@@ -32,9 +32,14 @@ public protocol NetworkService: Sendable {
         hostname: String,
         macAddress: MACAddress?,
         aliases: [String],
-        requestedAddress: IPv4Address?,
         session: XPCServerSession
     ) async throws -> (attachment: Attachment, additionalData: XPCMessage?)
+
+    /// Forget the preferred IPv4 address of every MAC address neither in `macAddresses` nor attached.
+    func retain(macAddresses: [MACAddress]) async throws
+
+    /// Forget the preferred IPv4 addresses of `macAddresses`; an attached one is freed when its attachment is.
+    func forget(macAddresses: [MACAddress]) async throws
 
     /// Look up a name on the network.
     ///
@@ -42,4 +47,12 @@ public protocol NetworkService: Sendable {
     /// Returns the attachment that the name resolves to and how the name matched, or nil if the name
     /// does not resolve on this network.
     func lookup(name: String) async throws -> NetworkMatch?
+}
+
+extension NetworkService {
+    /// Does nothing, for services that do not keep preferred addresses.
+    public func retain(macAddresses: [MACAddress]) async throws {}
+
+    /// Does nothing, for services that do not keep preferred addresses.
+    public func forget(macAddresses: [MACAddress]) async throws {}
 }

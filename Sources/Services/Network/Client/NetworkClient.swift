@@ -74,7 +74,6 @@ extension NetworkClient {
         hostname: String,
         macAddress: MACAddress? = nil,
         aliases: [String] = [],
-        requestedAddress: IPv4Address? = nil,
         on session: XPCClientSession
     ) async throws -> (attachment: Attachment, additionalData: XPCMessage?) {
         let request = XPCMessage(route: NetworkRoutes.allocate.rawValue)
@@ -85,13 +84,26 @@ extension NetworkClient {
         if !aliases.isEmpty {
             try request.setAliases(aliases)
         }
-        if let requestedAddress = requestedAddress {
-            request.set(key: NetworkKeys.requestedAddress.rawValue, value: requestedAddress.description)
-        }
         let response = try await session.send(request)
         let attachment = try response.attachment()
         let additionalData = response.additionalData()
         return (attachment, additionalData)
+    }
+
+    /// Keep the preferred IPv4 addresses of `macAddresses` and of attached MAC addresses, and forget all others.
+    public func retain(macAddresses: [MACAddress]) async throws {
+        try await send(.retain, macAddresses: macAddresses)
+    }
+
+    /// Forget the preferred IPv4 addresses of `macAddresses`.
+    public func forget(macAddresses: [MACAddress]) async throws {
+        try await send(.forget, macAddresses: macAddresses)
+    }
+
+    private func send(_ route: NetworkRoutes, macAddresses: [MACAddress]) async throws {
+        let request = XPCMessage(route: route.rawValue)
+        request.set(key: NetworkKeys.macAddresses.rawValue, value: try JSONEncoder().encode(macAddresses))
+        _ = try await createClient().send(request)
     }
 
     /// Look up a name on the network.

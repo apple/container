@@ -17,6 +17,7 @@
 import ContainerNetworkClient
 import ContainerResource
 import ContainerXPC
+import ContainerizationError
 import ContainerizationExtras
 import Foundation
 
@@ -41,9 +42,6 @@ public actor NetworkHarness: Sendable {
         let macAddress =
             try message.string(key: NetworkKeys.macAddress.rawValue)
             .map { try MACAddress($0) }
-        let requestedAddress =
-            try message.string(key: NetworkKeys.requestedAddress.rawValue)
-            .map { try IPv4Address($0) }
 
         let aliases = try message.aliases()
 
@@ -51,7 +49,6 @@ public actor NetworkHarness: Sendable {
             hostname: hostname,
             macAddress: macAddress,
             aliases: aliases,
-            requestedAddress: requestedAddress,
             session: session
         )
 
@@ -62,6 +59,18 @@ public actor NetworkHarness: Sendable {
         }
 
         return reply
+    }
+
+    @Sendable
+    public func retain(_ message: XPCMessage) async throws -> XPCMessage {
+        try await service.retain(macAddresses: message.macAddresses())
+        return message.reply()
+    }
+
+    @Sendable
+    public func forget(_ message: XPCMessage) async throws -> XPCMessage {
+        try await service.forget(macAddresses: message.macAddresses())
+        return message.reply()
     }
 
     @Sendable
@@ -93,4 +102,14 @@ extension XPCMessage {
         self.set(key: NetworkKeys.status.rawValue, value: data)
     }
 
+}
+
+extension XPCMessage {
+    fileprivate func macAddresses() throws -> [MACAddress] {
+        // A missing list must not read as empty, which would make retain drop every preferred address.
+        guard let data = dataNoCopy(key: NetworkKeys.macAddresses.rawValue) else {
+            throw ContainerizationError(.invalidArgument, message: "no MAC address list in message")
+        }
+        return try JSONDecoder().decode([MACAddress].self, from: data)
+    }
 }

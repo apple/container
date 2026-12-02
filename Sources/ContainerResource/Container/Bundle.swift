@@ -160,7 +160,6 @@ extension Bundle {
 
     private static func write(_ path: URL, value: Encodable) throws {
         let data = try JSONEncoder().encode(value)
-        // Atomic: a torn write would leave unparseable JSON and strand the bundle.
         try data.write(to: path, options: .atomic)
     }
 

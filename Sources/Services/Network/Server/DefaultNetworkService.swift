@@ -20,18 +20,24 @@ import ContainerXPC
 import ContainerizationError
 import ContainerizationExtras
 import DNSServer
+import Foundation
 import Logging
 
 public actor DefaultNetworkService: NetworkService {
     private let network: any Network
     private let log: Logger
     private var allocator: AttachmentAllocator
+    // Only the vmnet helper gets retain and forget calls, which free preferred addresses; it alone passes a state file.
+    private let keepsPreferredAddresses: Bool
     private var macAddresses: [UInt32: MACAddress]
     private var allocationsBySession: [XPCServerSession: [(hostname: String, index: UInt32)]]
 
     /// Set up a network service for the specified network.
+    ///
+    /// With a `stateURL`, preferred IPv4 addresses by MAC address persist in that file.
     public init(
         network: any Network,
+        stateURL: URL? = nil,
         log: Logger
     ) async throws {
         guard let status = await network.status else {
@@ -42,7 +48,8 @@ public actor DefaultNetworkService: NetworkService {
         let size = Int(subnet.upper.value - subnet.lower.value - 3)
         self.network = network
         self.log = log
-        self.allocator = try AttachmentAllocator(lower: subnet.lower.value + 2, size: size)
+        self.allocator = try AttachmentAllocator(lower: subnet.lower.value + 2, size: size, stateURL: stateURL, log: log)
+        self.keepsPreferredAddresses = stateURL != nil
         self.macAddresses = [:]
         self.allocationsBySession = [:]
     }
@@ -60,7 +67,6 @@ public actor DefaultNetworkService: NetworkService {
         hostname: String,
         macAddress: MACAddress?,
         aliases: [String],
-        requestedAddress: IPv4Address?,
         session: XPCServerSession
     ) async throws -> (attachment: Attachment, additionalData: XPCMessage?) {
         log.debug("enter", metadata: ["func": "\(#function)"])
@@ -70,6 +76,7 @@ public actor DefaultNetworkService: NetworkService {
             throw ContainerizationError(.invalidState, message: "network \(network.id) must be running")
         }
 
+        let requestedMAC = keepsPreferredAddresses ? macAddress : nil
         let macAddress = macAddress ?? .generate()
         // The aliases come over XPC, so check them against the same rules as the API server does,
         // instead of trusting that the caller did.
@@ -82,12 +89,20 @@ public actor DefaultNetworkService: NetworkService {
         }
         let index: UInt32
         do {
-            index = try await allocator.allocate(hostname: hostname, aliases: rules, requested: requestedAddress?.value)
+            index = try await allocator.allocate(hostname: hostname, aliases: rules, macAddress: requestedMAC, owner: ObjectIdentifier(session))
         } catch AllocatorError.allocatorFull {
-            throw ContainerizationError(
-                .invalidState,
-                message: "network \(network.id) (\(status.ipv4Subnet)) has no free IP addresses"
-            )
+            let hint = keepsPreferredAddresses ? "; stopped containers keep theirs, delete unused containers" : ""
+            throw ContainerizationError(.invalidState, message: "network \(network.id) (\(status.ipv4Subnet)) has no free IP addresses\(hint)")
+        }
+        // Registered before anything below can throw, so the session's disconnect frees the address.
+        macAddresses[index] = macAddress
+
+        let isNewSession = allocationsBySession[session] == nil
+        allocationsBySession[session, default: []].append((hostname: hostname, index: index))
+        if isNewSession {
+            await session.onDisconnect { [weak self] in
+                await self?.releaseSession(session)
+            }
         }
         let ipv6Address = try status.ipv6Subnet
             .map { try CIDRv6(macAddress.ipv6Address(network: $0.lower), prefix: $0.prefix) }
@@ -115,15 +130,6 @@ public actor DefaultNetworkService: NetworkService {
         try network.withAdditionalData {
             additionalData = $0
         }
-        macAddresses[index] = macAddress
-
-        let isNewSession = allocationsBySession[session] == nil
-        allocationsBySession[session, default: []].append((hostname: hostname, index: index))
-        if isNewSession {
-            await session.onDisconnect { [weak self] in
-                await self?.releaseSession(session)
-            }
-        }
 
         return (attachment: attachment, additionalData: additionalData)
     }
@@ -133,10 +139,25 @@ public actor DefaultNetworkService: NetworkService {
             return
         }
         for allocation in allocations {
-            _ = try? await allocator.deallocate(hostname: allocation.hostname)
-            macAddresses.removeValue(forKey: allocation.index)
+            guard (try? await allocator.deallocate(hostname: allocation.hostname, owner: ObjectIdentifier(session))) != nil else {
+                continue
+            }
+            // A restarted container may have taken the address back while deallocate was suspended.
+            if !allocationsBySession.values.contains(where: { $0.contains { $0.index == allocation.index } }) {
+                macAddresses.removeValue(forKey: allocation.index)
+            }
         }
         log.info("released session", metadata: ["allocations": "\(allocations.count)"])
+    }
+
+    @Sendable
+    public func retain(macAddresses: [MACAddress]) async throws {
+        try await allocator.retain(macAddresses: Set(macAddresses))
+    }
+
+    @Sendable
+    public func forget(macAddresses: [MACAddress]) async throws {
+        try await allocator.forget(macAddresses: Set(macAddresses))
     }
 
     @Sendable
@@ -151,7 +172,7 @@ public actor DefaultNetworkService: NetworkService {
         guard let match = try await allocator.match(name: name) else {
             return nil
         }
-        // Invariant: hostname -> index if and only if index -> MAC address
+        // Invariant: hostname -> index implies index -> MAC address
         guard let macAddress = macAddresses[match.index] else {
             return nil
         }

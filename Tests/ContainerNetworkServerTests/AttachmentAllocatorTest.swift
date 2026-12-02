@@ -14,11 +14,15 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationError
 import ContainerizationExtras
 import DNSServer
+import Foundation
 import Testing
 
 @testable import ContainerNetworkServer
+
+private final class Owner {}
 
 struct AttachmentAllocatorTest {
     @Test func testAllocateSingleHostname() async throws {
@@ -158,89 +162,172 @@ struct AttachmentAllocatorTest {
         #expect(secondDeallocate == nil)
     }
 
-    @Test func testRequestedAddressIsReserved() async throws {
-        let allocator = try AttachmentAllocator(lower: 100, size: 10)
-        let address: UInt32 = 105  // any address within [100, 110)
-
-        let reserved = try await allocator.allocate(hostname: "test-host", requested: address)
-        #expect(reserved == address)
-        #expect(try await allocator.lookup(hostname: "test-host") == address)
-
-        // Same hostname returns the existing address (dedup).
-        let again = try await allocator.allocate(hostname: "test-host", requested: address)
-        #expect(again == address)
+    private static func stateURL() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "allocations-\(UUID().uuidString).json")
     }
 
-    @Test func testReservedAddressExcludedFromAllocate() async throws {
-        let allocator = try AttachmentAllocator(lower: 100, size: 3)  // pool [100, 103)
-        let reserved: UInt32 = 101
+    private let macA = MACAddress(0xf200_0000_000a)
+    private let macB = MACAddress(0xf200_0000_000b)
 
-        _ = try await allocator.allocate(hostname: "pinned", requested: reserved)
+    // A restarted container's new session can allocate before the old session's release arrives.
+    @Test func testLateReleaseOfOldOwnerKeepsNewAllocation() async throws {
+        let allocator = try AttachmentAllocator(lower: 100, size: 3)
+        let (old, new) = (Owner(), Owner())
 
-        let a = try await allocator.allocate(hostname: "host-a")
-        let b = try await allocator.allocate(hostname: "host-b")
-        #expect(a != reserved)
-        #expect(b != reserved)
-        #expect(a != b)
+        let first = try await allocator.allocate(hostname: "web", macAddress: macA, owner: ObjectIdentifier(old))
+        let second = try await allocator.allocate(hostname: "web", macAddress: macA, owner: ObjectIdentifier(new))
+        #expect(first == second)
 
-        // Pool now full (1 reserved + 2 allocated of 3): next allocate must fail.
+        #expect(try await allocator.deallocate(hostname: "web", owner: ObjectIdentifier(old)) == nil)
+        #expect(try await allocator.lookup(hostname: "web") == second)
+        #expect(try await allocator.deallocate(hostname: "web", owner: ObjectIdentifier(new)) == second)
+        #expect(try await allocator.lookup(hostname: "web") == nil)
+    }
+
+    @Test func testAllocationWithoutMACIsNotPersisted() async throws {
+        let url = Self.stateURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let allocator = try AttachmentAllocator(lower: 100, size: 1, stateURL: url)
+
+        try await allocator.allocate(hostname: "legacy")
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        try await allocator.deallocate(hostname: "legacy")
+
+        try await allocator.allocate(hostname: "next", macAddress: macA)
+    }
+
+    @Test func testPreferredAddressesSurviveReload() async throws {
+        let url = Self.stateURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = try AttachmentAllocator(lower: 100, size: 2, stateURL: url)
+        let addressA = try await first.allocate(hostname: "a", macAddress: macA)
+
+        let reloaded = try AttachmentAllocator(lower: 100, size: 2, stateURL: url)
+        let other = try await reloaded.allocate(hostname: "other")
+        #expect(other != addressA)
         await #expect(throws: AllocatorError.allocatorFull) {
-            try await allocator.allocate(hostname: "host-c")
+            try await reloaded.allocate(hostname: "extra")
+        }
+        #expect(try await reloaded.allocate(hostname: "a", macAddress: macA) == addressA)
+    }
+
+    // A subnet change keeps the addresses still inside the new range.
+    @Test func testAddressesOutsideRangeAreDropped() async throws {
+        let url = Self.stateURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = try AttachmentAllocator(lower: 100, size: 2, stateURL: url)
+        #expect(try await first.allocate(hostname: "a", macAddress: macA) == 100)
+        #expect(try await first.allocate(hostname: "b", macAddress: macB) == 101)
+
+        let moved = try AttachmentAllocator(lower: 101, size: 2, stateURL: url)
+        #expect(try await moved.allocate(hostname: "b", macAddress: macB) == 101)
+        #expect(try await moved.allocate(hostname: "a", macAddress: macA) == 102)
+    }
+
+    @Test func testCorruptStateStartsEmpty() async throws {
+        let url = Self.stateURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("not json".utf8).write(to: url)
+
+        let allocator = try AttachmentAllocator(lower: 100, size: 1, stateURL: url)
+        #expect(try await allocator.allocate(hostname: "a", macAddress: macA) == 100)
+    }
+
+    @Test func testRetainFreesUnlistedIdleEntries() async throws {
+        let url = Self.stateURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let allocator = try AttachmentAllocator(lower: 100, size: 3, stateURL: url)
+        let macC = MACAddress(0xf200_0000_000c)
+        let addressA = try await allocator.allocate(hostname: "a", macAddress: macA)
+        let addressB = try await allocator.allocate(hostname: "b", macAddress: macB)
+        try await allocator.allocate(hostname: "c", macAddress: macC)
+        try await allocator.deallocate(hostname: "a")
+        try await allocator.deallocate(hostname: "c")
+
+        // a is listed, b is attached, c is neither.
+        try await allocator.retain(macAddresses: [macA])
+        let fresh = try await allocator.allocate(hostname: "d")
+        #expect(fresh != addressA)
+        #expect(fresh != addressB)
+
+        let reloaded = try AttachmentAllocator(lower: 100, size: 3, stateURL: url)
+        #expect(try await reloaded.allocate(hostname: "a", macAddress: macA) == addressA)
+        #expect(try await reloaded.allocate(hostname: "b", macAddress: macB) == addressB)
+        try await reloaded.allocate(hostname: "z")
+    }
+
+    @Test func testActiveMACIsFenced() async throws {
+        let allocator = try AttachmentAllocator(lower: 100, size: 10)
+        let address = try await allocator.allocate(hostname: "a", macAddress: macA)
+
+        #expect(try await allocator.allocate(hostname: "a", macAddress: macA) == address)
+        await #expect(throws: ContainerizationError.self) {
+            try await allocator.allocate(hostname: "b", macAddress: macA)
         }
     }
 
-    @Test func testReservedAddressIsReleasedOnDeallocate() async throws {
-        // If the requested path skips hostnames[hostname], release never runs and the address leaks.
-        let allocator = try AttachmentAllocator(lower: 100, size: 1)
-        let only: UInt32 = 100  // the pool's sole address
+    // `rm -f web; run --name web` allocates with a new MAC before the old session's release arrives.
+    @Test func testNewMACTakesOverHostname() async throws {
+        let url = Self.stateURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let allocator = try AttachmentAllocator(lower: 100, size: 2, stateURL: url)
+        let (old, new) = (Owner(), Owner())
 
-        _ = try await allocator.allocate(hostname: "sticky", requested: only)
+        let oldAddress = try await allocator.allocate(hostname: "web", aliases: [try DNSMatchRule("api")], macAddress: macA, owner: ObjectIdentifier(old))
+        let newAddress = try await allocator.allocate(hostname: "web", aliases: [try DNSMatchRule("api")], macAddress: macB, owner: ObjectIdentifier(new))
+        #expect(newAddress != oldAddress)
+
+        #expect(try await allocator.deallocate(hostname: "web", owner: ObjectIdentifier(old)) == nil)
+        #expect(try await allocator.match(name: "web")?.index == newAddress)
+        #expect(try await allocator.match(name: "api")?.index == newAddress)
 
         await #expect(throws: AllocatorError.allocatorFull) {
             try await allocator.allocate(hostname: "other")
         }
-
-        // deallocate = the stop / session-disconnect release path.
-        let released = try #require(
-            try await allocator.deallocate(hostname: "sticky"),
-            "deallocate must return the reserved address; nil means release never ran"
-        )
-        #expect(released == only)
-
-        // Requesting the same address must now succeed - proves release ran.
-        let again = try await allocator.allocate(hostname: "sticky", requested: only)
-        #expect(again == only)
+        try await allocator.forget(macAddresses: [macA])
+        #expect(try await allocator.allocate(hostname: "other") == oldAddress)
     }
 
-    @Test func testRequestedFallsBackWhenTaken() async throws {
-        let allocator = try AttachmentAllocator(lower: 100, size: 10)
-        let taken = try await allocator.allocate(hostname: "owner")
+    // Container delete can reach the helper before the deleted container's session release does.
+    @Test func testForgetBeforeReleaseFreesOnRelease() async throws {
+        let url = Self.stateURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let allocator = try AttachmentAllocator(lower: 100, size: 1, stateURL: url)
+        let address = try await allocator.allocate(hostname: "a", macAddress: macA)
 
-        let address = try await allocator.allocate(hostname: "sticky", requested: taken)
-
-        #expect(address != taken)
-        #expect(address >= 100)
-        #expect(address < 110)
+        try await allocator.forget(macAddresses: [macA])
+        #expect(try await allocator.lookup(hostname: "a") == address)
+        try await allocator.deallocate(hostname: "a")
+        #expect(try await allocator.allocate(hostname: "b", macAddress: macB) == address)
     }
 
-    @Test func testRequestedFallsBackWhenRequestOutOfRange() async throws {
-        // A sticky address from a previous, different subnet must not fail the start.
-        let allocator = try AttachmentAllocator(lower: 100, size: 10)
+    @Test func testRetainWriteFailureChangesNothing() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "allocations-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let allocator = try AttachmentAllocator(lower: 100, size: 1, stateURL: dir.appending(path: "allocations.json"))
+        let address = try await allocator.allocate(hostname: "a", macAddress: macA)
+        try await allocator.deallocate(hostname: "a")
+        try FileManager.default.removeItem(at: dir)
 
-        let address = try await allocator.allocate(hostname: "sticky", requested: 5_000)
-
-        #expect(address >= 100)
-        #expect(address < 110)
-    }
-
-    @Test func testRequestedStillFailsWhenPoolFull() async throws {
-        // Fallback must not mask exhaustion: taken + full pool fails loud.
-        let allocator = try AttachmentAllocator(lower: 100, size: 1)
-        let only = try await allocator.allocate(hostname: "owner")
-
-        await #expect(throws: AllocatorError.allocatorFull) {
-            try await allocator.allocate(hostname: "sticky", requested: only)
+        await #expect(throws: (any Error).self) {
+            try await allocator.retain(macAddresses: [])
         }
+        await #expect(throws: AllocatorError.allocatorFull) {
+            try await allocator.allocate(hostname: "b")
+        }
+        #expect(try await allocator.allocate(hostname: "a", macAddress: macA) == address)
+    }
+
+    // An unsaved preference would be lost on restart, so the start fails instead.
+    @Test func testSaveFailureFailsAllocationAndFreesAddress() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "allocations-\(UUID().uuidString)")
+        let allocator = try AttachmentAllocator(lower: 100, size: 1, stateURL: dir.appending(path: "allocations.json"))
+
+        await #expect(throws: (any Error).self) {
+            try await allocator.allocate(hostname: "a", macAddress: macA)
+        }
+        #expect(try await allocator.lookup(hostname: "a") == nil)
+        #expect(try await allocator.allocate(hostname: "b") == 100)
     }
 
     @Test func testLookupIgnoresCase() async throws {

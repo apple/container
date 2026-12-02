@@ -161,7 +161,24 @@ public actor ContainersService {
                     ])
             }
         }
+        Self.backfillMACAddresses(&results, root: root, log: log)
         return results
+    }
+
+    /// Gives a MAC address to each attachment of a container created before they were assigned at create.
+    private static func backfillMACAddresses(_ containers: inout [String: ContainerState], root: URL, log: Logger) {
+        for (id, var state) in containers where state.snapshot.configuration.networks.contains(where: { $0.options.macAddress == nil }) {
+            var config = state.snapshot.configuration
+            config.networks = AttachmentMACAssigner.assign(networks: config.networks)
+            do {
+                try Self.setContainerConfiguration(config, at: root.appendingPathComponent(id))
+            } catch {
+                log.warning("failed to store MAC addresses", metadata: ["id": "\(id)", "error": "\(error)"])
+                continue
+            }
+            state.snapshot.configuration = config
+            containers[id] = state
+        }
     }
 
     /// List containers matching the given filters.
@@ -299,6 +316,9 @@ public actor ContainersService {
                 existingNetworks.append(contentsOf: container.snapshot.configuration.networks)
             }
             try AttachmentNameValidator.validate(networks: configuration.networks, existing: existingNetworks)
+            try AttachmentMACAssigner.validate(networks: configuration.networks)
+            var configuration = configuration
+            configuration.networks = AttachmentMACAssigner.assign(networks: configuration.networks)
 
             guard self.runtimePlugins.first(where: { $0.name == configuration.runtimeHandler }) != nil else {
                 throw ContainerizationError(
@@ -426,11 +446,6 @@ public actor ContainersService {
                     onExit: self.handleContainerExit
                 )
 
-                // Bootstrap persists the granted addresses, so re-read to keep `inspect`
-                // from serving the pre-start configuration.
-                if let (bootstrapped, _) = try? Self.getContainerConfiguration(at: path) {
-                    state.snapshot.configuration = bootstrapped
-                }
                 state.client = runtimeClient
                 await self.setContainerState(id, state, context: context)
             } catch {
@@ -1117,7 +1132,15 @@ public actor ContainersService {
                 ])
         }
 
-        self.containers.removeValue(forKey: id)
+        let attachments = self.containers.removeValue(forKey: id)?.snapshot.configuration.networks ?? []
+        // Another container can share an explicit MAC address, and with it the preferred address.
+        let remaining = self.containers.values.flatMap(\.snapshot.configuration.networks)
+        let unshared = attachments.filter { a in !remaining.contains { $0.network == a.network && $0.options.macAddress == a.options.macAddress } }
+        let macAddresses = Dictionary(grouping: unshared, by: \.network).mapValues { $0.compactMap(\.options.macAddress) }
+        // Not awaited: the caller holds the container list lock, which a stuck network helper would then hold too.
+        for (network, macAddresses) in macAddresses {
+            Task { await self.networksService?.forget(network: network, macAddresses: macAddresses) }
+        }
     }
 
     private func cleanUp(id: String, context: AsyncLock.Context) async throws {
@@ -1199,6 +1222,25 @@ public actor ContainersService {
             }
             return (config, runtimeConfig.options)
         }
+    }
+
+    /// Replace the container configuration in whichever file `getContainerConfiguration` reads it from.
+    private static func setContainerConfiguration(_ config: ContainerConfiguration, at path: URL) throws {
+        let bundle = ContainerResource.Bundle(path: path)
+        if (try? bundle.configuration) != nil {
+            try bundle.set(configuration: config)
+            return
+        }
+        let runtimeConfig = try RuntimeConfiguration.readRuntimeConfiguration(from: path)
+        try RuntimeConfiguration(
+            path: path,
+            initialFilesystem: runtimeConfig.initialFilesystem,
+            kernel: runtimeConfig.kernel,
+            containerConfiguration: config,
+            containerRootFilesystem: runtimeConfig.containerRootFilesystem,
+            options: runtimeConfig.options,
+            runtimeData: runtimeConfig.runtimeData
+        ).writeRuntimeConfiguration()
     }
 }
 
