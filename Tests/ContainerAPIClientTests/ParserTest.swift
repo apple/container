@@ -557,6 +557,83 @@ struct ParserTest {
         }
     }
 
+    // MARK: NBD mounts
+
+    private func nbdFilesystem(_ spec: String) throws -> Filesystem {
+        let result = try Parser.mount(spec)
+        try Parser.validateMount(result)
+        guard case .filesystem(let fs) = result else {
+            throw ContainerizationError(.invalidArgument, message: "expected filesystem mount for \(spec)")
+        }
+        return fs
+    }
+
+    @Test(arguments: [
+        "nbd://127.0.0.1:10809",
+        "nbds://host.example:10809/export",
+        "nbd+unix:///?socket=/tmp/nbd.sock",
+        "nbds+unix:///export?socket=/tmp/nbd.sock",
+    ])
+    func testMountNBDSchemes(url: String) throws {
+        let fs = try nbdFilesystem("type=nbd,source=\(url),target=/data")
+
+        #expect(fs.source == url)
+        #expect(fs.destination == "/data")
+        #expect(fs.type == .nbd(format: "ext4", timeout: nil))
+        #expect(fs.options.isEmpty)
+    }
+
+    @Test
+    func testMountNBDOptions() throws {
+        let fs = try nbdFilesystem("type=nbd,src=nbd://127.0.0.1:10809,dst=/data,format=xfs,timeout=2.5,ro")
+
+        #expect(fs.type == .nbd(format: "xfs", timeout: 2.5))
+        #expect(fs.options == ["ro"])
+    }
+
+    @Test
+    func testMountNBDValidType() {
+        #expect(Parser.validMountType("nbd"))
+    }
+
+    @Test(arguments: [
+        "type=nbd,source=http://127.0.0.1:10809,target=/data",
+        "type=nbd,source=/tmp/disk.img,target=/data",
+        "type=nbd,source=nbd://,target=/data",
+        "type=nbd,source=nbd://:abc,target=/data",
+        "type=nbd,source=nbds://:10809/export,target=/data",
+        "type=nbd,source=nbd+unix:///export,target=/data",
+        "type=nbd,source=nbd+unix:///?socket=,target=/data",
+        "type=nbd,source=nbd+unixfoo://x,target=/data",
+        "type=nbd,target=/data",
+        "type=nbd,source=nbd://127.0.0.1:10809",
+        "type=nbd,source=nbd://127.0.0.1:10809,target=/data,timeout=abc",
+        "type=nbd,source=nbd://127.0.0.1:10809,target=/data,timeout=0",
+        "type=nbd,source=nbd://127.0.0.1:10809,target=/data,timeout=-1",
+        "type=nbd,source=nbd://127.0.0.1:10809,target=/data,timeout=inf",
+        "type=nbd,source=nbd://127.0.0.1:10809,target=/data,timeout=1e400",
+        "type=nbd,source=nbd://127.0.0.1:10809,target=/data,size=1g",
+        "type=tmpfs,target=/data,format=ext4",
+        "type=tmpfs,target=/data,timeout=5",
+        "type=volume,source=myvol,target=/data,format=ext4",
+    ])
+    func testMountNBDRejected(spec: String) {
+        #expect(throws: ContainerizationError.self) {
+            _ = try nbdFilesystem(spec)
+        }
+    }
+
+    @Test(arguments: [
+        "type=tmpfs,target=/data,mode=1777=x",
+        "type=tmpfs,target=/data,mode=abc",
+        "type=tmpfs,target=/data,mode=999",
+    ])
+    func testMountTmpfsModeRejected(spec: String) {
+        #expect(throws: ContainerizationError.self) {
+            _ = try Parser.mount(spec)
+        }
+    }
+
     @Test
     func testIsValidDomainNameOk() throws {
         let names = [
