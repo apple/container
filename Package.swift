@@ -177,6 +177,7 @@ let package = Package(
                 "ContainerAPIClient",
                 "ContainerCommands",
                 "ContainerResource",
+                .product(name: "SystemPackage", package: "swift-system"),
             ]
         ),
         .testTarget(

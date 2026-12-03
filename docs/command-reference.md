@@ -405,7 +405,7 @@ container commit mycontainer myimage:latest
 
 ### `container export`
 
-Exports a container's filesystem as a tar archive. For running containers, export automatically takes a runtime snapshot to preserve consistency. If no output file is specified, the tar stream is written to stdout.
+Exports a container's filesystem as a tar archive. For running containers, export automatically takes a runtime snapshot to preserve consistency. If no output file is specified, the tar stream is written to stdout. An existing file is replaced, and an existing directory fails with an error.
 
 **Usage**
 
