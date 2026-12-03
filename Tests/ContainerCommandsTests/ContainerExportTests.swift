@@ -16,6 +16,7 @@
 
 import ContainerizationError
 import Foundation
+import SystemPackage
 import Testing
 
 @testable import ContainerCommands
@@ -37,7 +38,7 @@ struct ContainerExportTests {
             let output = directory.appendingPathComponent("out.tar")
             try Data("new".utf8).write(to: archive)
 
-            try Application.ContainerExport.replaceItem(at: output.path, with: archive)
+            try Application.ContainerExport.replaceItem(at: FilePath(output.path), with: FilePath(archive.path))
 
             #expect(try String(contentsOf: output, encoding: .utf8) == "new")
             #expect(!FileManager.default.fileExists(atPath: archive.path))
@@ -52,7 +53,7 @@ struct ContainerExportTests {
             try Data("new".utf8).write(to: archive)
             try Data("old".utf8).write(to: output)
 
-            try Application.ContainerExport.replaceItem(at: output.path, with: archive)
+            try Application.ContainerExport.replaceItem(at: FilePath(output.path), with: FilePath(archive.path))
 
             #expect(try String(contentsOf: output, encoding: .utf8) == "new")
         }
@@ -68,7 +69,7 @@ struct ContainerExportTests {
             try Data("keep".utf8).write(to: output.appendingPathComponent("notes.txt"))
 
             #expect {
-                try Application.ContainerExport.replaceItem(at: output.path, with: archive)
+                try Application.ContainerExport.replaceItem(at: FilePath(output.path), with: FilePath(archive.path))
             } throws: { error in
                 (error as? ContainerizationError)?.message.contains("is a directory") == true
             }
@@ -85,10 +86,36 @@ struct ContainerExportTests {
             try Data("old".utf8).write(to: output)
 
             #expect(throws: (any Error).self) {
-                try Application.ContainerExport.replaceItem(at: output.path, with: directory.appendingPathComponent("missing.tar"))
+                try Application.ContainerExport.replaceItem(at: FilePath(output.path), with: FilePath(directory.appendingPathComponent("missing.tar").path))
             }
 
             #expect(try String(contentsOf: output, encoding: .utf8) == "old")
         }
+    }
+
+    @Test
+    func validateRejectsAnEmptyOutputPath() throws {
+        #expect {
+            _ = try Application.ContainerExport.parse(["-o", "", "mycontainer"])
+        } throws: { error in
+            Application.ContainerExport.message(for: error).contains("must not be empty")
+        }
+    }
+
+    @Test
+    func validateRejectsADirectoryBeforeExporting() throws {
+        try withTemporaryDirectory { directory in
+            #expect {
+                _ = try Application.ContainerExport.parse(["-o", directory.path, "mycontainer"])
+            } throws: { error in
+                Application.ContainerExport.message(for: error).contains("is a directory")
+            }
+        }
+    }
+
+    @Test
+    func validateAcceptsANewFileRelativeToTheCurrentDirectory() throws {
+        let command = try Application.ContainerExport.parse(["-o", "out.tar", "mycontainer"])
+        #expect(command.output == FilePath(FileManager.default.currentDirectoryPath).appending("out.tar"))
     }
 }

@@ -164,6 +164,7 @@ let package = Package(
             dependencies: [
                 "ContainerCommands",
                 "ContainerResource",
+                .product(name: "SystemPackage", package: "swift-system"),
             ]
         ),
         .testTarget(
