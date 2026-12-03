@@ -277,7 +277,7 @@ public actor VolumesService {
     ///
     /// - Returns: The journal configuration, or `nil` if journaling is disabled.
     static func parseJournalConfig(_ value: String) throws -> EXT4.JournalConfig? {
-        let parts = value.split(separator: ":", maxSplits: 1)
+        let parts = value.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard let modeSubstring = parts.first else {
             throw VolumeError.storageError("invalid journal configuration: expected 'mode' or 'mode:size'")
         }
