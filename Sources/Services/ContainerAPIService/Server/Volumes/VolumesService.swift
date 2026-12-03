@@ -230,14 +230,29 @@ public actor VolumesService {
         }
     }
 
+    /// Parses a size such as `64m` or `1.5g` into a whole number of bytes, rounding down.
+    ///
+    /// - Parameters:
+    ///   - text: The size, in the form accepted by `Measurement.parse(parsing:)`.
+    ///   - label: What the size is for, used in the error message.
+    /// - Throws: An error if `text` isn't a valid size, or `VolumeError.storageError`
+    ///   if it is larger than a `UInt64` can hold.
+    static func byteCount(_ text: String, label: String = "size") throws -> UInt64 {
+        let bytes = try Measurement.parse(parsing: text).converted(to: .bytes).value
+        // `UInt64(_: Double)` traps outside its range, so check first. `Double(UInt64.max)`
+        // rounds up to 2^64, so the strict comparison keeps the conversion in range.
+        // NaN fails the first comparison.
+        guard bytes >= 0, bytes < Double(UInt64.max) else {
+            throw VolumeError.storageError("invalid \(label) '\(text)': too large")
+        }
+        return UInt64(bytes)
+    }
+
     private func parseSize(_ sizeString: String) throws -> UInt64 {
-        let measurement = try Measurement.parse(parsing: sizeString)
-        let bytes = measurement.converted(to: .bytes).value
+        let sizeInBytes = try Self.byteCount(sizeString)
 
         // Validate minimum size
         let minSize: UInt64 = 1.mib()  // 1mib minimum
-
-        let sizeInBytes = UInt64(bytes)
 
         guard sizeInBytes >= minSize else {
             throw VolumeError.storageError("volume size too small: minimum 1MiB")
@@ -302,7 +317,7 @@ public actor VolumesService {
         }
         let size: UInt64? =
             try parts.count > 1
-            ? UInt64(Measurement.parse(parsing: String(parts[1])).converted(to: .bytes).value)
+            ? Self.byteCount(String(parts[1]), label: "journal size")
             : nil
         return EXT4.JournalConfig(size: size, defaultMode: mode)
     }
