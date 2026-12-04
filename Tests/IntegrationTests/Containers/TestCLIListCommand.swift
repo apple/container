@@ -77,7 +77,7 @@ struct TestCLIListCommand {
                         "test-id": "^\(NSRegularExpression.escapedPattern(for: f.testID))$",
                         "version": versionPattern,
                     ]
-                ).withoutMachines()
+                ).withoutPlugins([ResourcePluginValues.machine, ResourcePluginValues.cluster])
             )
             let versionIDs = versionFiltered.map(\.id)
             #expect(versionIDs == [c1], "server-side anchored filter should only match exact version 1.0.0")
@@ -90,7 +90,7 @@ struct TestCLIListCommand {
                         "test-id": "^\(NSRegularExpression.escapedPattern(for: f.testID))$",
                         "release": specialPattern,
                     ]
-                ).withoutMachines()
+                ).withoutPlugins([ResourcePluginValues.machine, ResourcePluginValues.cluster])
             )
             let specialIDs = specialFiltered.map(\.id)
             #expect(specialIDs == [c4], "server-side filter should match literal regex-special characters")
