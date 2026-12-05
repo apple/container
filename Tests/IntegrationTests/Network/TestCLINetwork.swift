@@ -111,9 +111,9 @@ struct TestCLINetwork {
 
     /// A create that fails after its helper has been started must not leave the network's name unusable.
     ///
-    /// The helper creates the network on its own after it is started. vmnet refuses a subnet that isn't in a
-    /// private range, so the helper exits. The API server used to leave the helper's launchd job registered, and
-    /// every later create with that name reused it and failed the same way.
+    /// The helper creates the network on its own after it is started. It refuses a subnet that vmnet won't take,
+    /// such as one that isn't in a private range, and exits. The API server used to leave the helper's launchd job
+    /// registered, and every later create with that name reused it and failed the same way.
     @available(macOS 26, *)
     @Test func testFailedNetworkCreateDoesNotLeaveTheNameUnusable() async throws {
         try await ContainerFixture.with { f in
@@ -123,7 +123,7 @@ struct TestCLINetwork {
             let failed = try f.run(["network", "create", "--subnet", "132.124.0.0/16", net])
             try #require(
                 failed.status != 0,
-                "this test assumes vmnet refuses a subnet that isn't in a private range, and it created the network")
+                "this test assumes that a subnet that isn't in a private range is refused, and it created the network")
             let message = failed.error
             // The helper refuses the subnet and exits before it listens. Whether the API server sees the exit depends on
             // launchd: it can fail the pending request, and the create reports that the helper exited. On some hosts it

@@ -504,6 +504,13 @@ let package = Package(
                 "DNSServer",
             ]
         ),
+        .testTarget(
+            name: "ContainerNetworkVmnetServerTests",
+            dependencies: [
+                .product(name: "ContainerizationExtras", package: "containerization"),
+                "ContainerNetworkVmnetServer",
+            ]
+        ),
         .target(
             name: "ContainerNetworkVmnetServer",
             dependencies: [
