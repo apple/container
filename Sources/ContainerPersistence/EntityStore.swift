@@ -98,8 +98,18 @@ public actor FilesystemEntityStore<T>: EntityStore where T: Codable & Identifiab
         index.removeValue(forKey: id)
     }
 
+    /// Whether a metadata file for the entity is on disk.
+    ///
+    /// This looks at the disk, not at the entities that were loaded. A record that can't be decoded is skipped when
+    /// the store is loaded, so `retrieve` doesn't return it, but its file is still there and `create` refuses to
+    /// replace it.
+    public nonisolated func hasMetadata(_ id: String) throws -> Bool {
+        FileManager.default.fileExists(atPath: try metadataPath(id).string)
+    }
+
     public nonisolated func entityPath(_ id: String) throws -> FilePath {
-        guard let component = FilePath.Component(id) else {
+        // `.` and `..` are components, but they would name the store's own directory and its parent.
+        guard let component = FilePath.Component(id), component.kind == .regular else {
             throw ContainerizationError(.invalidArgument, message: "entity ID \(id) cannot be a path component")
         }
         return path.appending(component)
@@ -128,7 +138,7 @@ public actor FilesystemEntityStore<T>: EntityStore where T: Codable & Identifiab
         return index
     }
 
-    private func metadataPath(_ id: String) throws -> FilePath {
+    private nonisolated func metadataPath(_ id: String) throws -> FilePath {
         try entityPath(id).appending(metadataFilename)
     }
 }
