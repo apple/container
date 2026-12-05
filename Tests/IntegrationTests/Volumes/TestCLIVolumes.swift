@@ -217,11 +217,30 @@ struct TestCLIVolumes {
         }
     }
 
+    @Test func testVolumeCreateWithJournalNone() async throws {
+        try await ContainerFixture.with { f in
+            let vol = "\(f.testID)-vol"
+            f.addCleanup { f.doVolumeDeleteIfExists(vol) }
+            try f.doVolumeCreate(vol, opts: ["journal=none"])
+            #expect(try f.volumeExists(vol))
+        }
+    }
+
+    @Test func testVolumeCreateWithJournalNoneAndSizeErrors() async throws {
+        try await ContainerFixture.with { f in
+            let vol = "\(f.testID)-vol"
+            f.addCleanup { f.doVolumeDeleteIfExists(vol) }
+            let result = try f.run(["volume", "create", "--opt", "journal=none:64m", vol])
+            #expect(result.status != 0)
+            #expect(!(try f.volumeExists(vol)))
+        }
+    }
+
     @Test func testVolumeCreateWithInvalidJournalModeErrors() async throws {
         try await ContainerFixture.with { f in
             let vol = "\(f.testID)-vol"
             f.addCleanup { f.doVolumeDeleteIfExists(vol) }
-            let result = try f.run(["volume", "create", "--opt", "journal=none", vol])
+            let result = try f.run(["volume", "create", "--opt", "journal=bogus", vol])
             #expect(result.status != 0)
         }
     }
