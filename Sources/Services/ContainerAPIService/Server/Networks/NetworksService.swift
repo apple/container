@@ -44,6 +44,10 @@ public actor NetworksService {
     private let networkPlugins: [Plugin]
     private var busyNetworks = Set<String>()
 
+    /// How long `create` waits for a new network's helper to answer. A helper normally answers in milliseconds, but the
+    /// first one started on a fresh system can take several seconds.
+    private static let helperReadyTimeout: Duration = .seconds(20)
+
     private let stateLock = AsyncLock()
     private var serviceStates = [String: NetworkEntry]()
 
@@ -182,10 +186,22 @@ public actor NetworksService {
                 try await self.registerService(configuration: configuration)
                 let client = try Self.getClient(configuration: configuration)
 
-                // Ensure the network is running
+                // Ensure the network is running. The helper is started by launchd, and one that can't create its network
+                // exits and is respawned. A request to it can then wait without ever getting a reply or an error.
                 let networkStatus: NetworkStatus
                 do {
-                    networkStatus = try await client.status()
+                    networkStatus = try await HelperReadiness.awaitReady(
+                        timeout: Self.helperReadyTimeout,
+                        request: { try await client.status() },
+                        expire: { try? await self.deregisterService(configuration: configuration) }
+                    )
+                } catch is HelperReadiness.Expired {
+                    throw ContainerizationError(
+                        .timeout,
+                        message:
+                            "the helper for network \(configuration.id) did not become ready within \(Self.helperReadyTimeout), "
+                            + "it may have exited, check `container system logs`"
+                    )
                 } catch let error as ContainerizationError where error.code == .interrupted {
                     throw await self.helperExitedError(configuration: configuration, underlying: error)
                 }
