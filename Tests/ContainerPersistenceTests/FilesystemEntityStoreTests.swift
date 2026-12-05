@@ -171,6 +171,38 @@ struct FilesystemEntityStoreTests {
         }
     }
 
+    @Test func testHasMetadataSeesARecordThatWasNotLoaded() async throws {
+        try await TemporaryStorage.withTempDir { path in
+            let directory = path.appending("broken")
+            try FileManager.default.createDirectory(atPath: directory.string, withIntermediateDirectories: true)
+            try "{ not a record".write(toFile: directory.appending("entity.json").string, atomically: true, encoding: .utf8)
+
+            let store = try Self.makeStore(at: path)
+            #expect(try await store.retrieve("broken") == nil)
+            #expect(try store.hasMetadata("broken"))
+            #expect(try !store.hasMetadata("missing"))
+
+            // A directory without a record doesn't count.
+            try FileManager.default.createDirectory(atPath: path.appending("empty").string, withIntermediateDirectories: true)
+            #expect(try !store.hasMetadata("empty"))
+
+            try await store.create(Item(id: "created", value: "x"))
+            #expect(try store.hasMetadata("created"))
+        }
+    }
+
+    @Test func testEntityIdOfDotsThrows() async throws {
+        try await TemporaryStorage.withTempDir { path in
+            let store = try Self.makeStore(at: path)
+            for id in [".", "..", ""] {
+                #expect(throws: Error.self) { try store.entityPath(id) }
+                await #expect(throws: Error.self) { try await store.create(Item(id: id, value: "x")) }
+                await #expect(throws: Error.self) { try await store.delete(id) }
+            }
+            #expect(FileManager.default.fileExists(atPath: path.string))
+        }
+    }
+
     private static func makeStore(at path: FilePath) throws -> FilesystemEntityStore<Item> {
         try FilesystemEntityStore<Item>(path: path, type: "item", log: Logger(label: "test"))
     }

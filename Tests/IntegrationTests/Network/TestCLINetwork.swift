@@ -109,6 +109,36 @@ struct TestCLINetwork {
         }
     }
 
+    /// A create that fails after its helper has been started must not leave the network's name unusable.
+    ///
+    /// The helper creates the network on its own after it is started. vmnet refuses a subnet that isn't in a
+    /// private range, so the helper exits. The API server used to leave the helper's launchd job registered, and
+    /// every later create with that name reused it and failed the same way.
+    @available(macOS 26, *)
+    @Test func testFailedNetworkCreateDoesNotLeaveTheNameUnusable() async throws {
+        try await ContainerFixture.with { f in
+            let net = "\(f.testID)-net"
+            f.addCleanup { f.doNetworkDeleteIfExists(net) }
+
+            let failed = try f.run(["network", "create", "--subnet", "132.124.0.0/16", net])
+            try #require(
+                failed.status != 0,
+                "this test assumes vmnet refuses a subnet that isn't in a private range, and it created the network")
+            let message = failed.error
+            #expect(message.contains("helper for network \(net) exited before it was ready"), "\(message)")
+            #expect(!message.contains("XPC connection error"), "\(message)")
+
+            let listed = try f.run(["network", "ls", "--quiet"]).check()
+            let names = listed.output.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+            #expect(!names.contains(net), "a network that failed to start is listed")
+
+            // The same name has to work now. With the old behavior this failed in the same way as the first create.
+            try f.doNetworkCreate(net)
+            let network = try f.inspectNetwork(net)
+            #expect(network.configuration.id == net)
+        }
+    }
+
     @Test func testNetworkMTU() async throws {
         try await ContainerFixture.with { f in
             let image = WarmupImage.alpine320.rawValue
