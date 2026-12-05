@@ -1487,6 +1487,8 @@ extension ContainerResource.Bundle {
 }
 
 extension Filesystem {
+    private static let nbdTimeoutKey = "vzTimeout"
+
     var asMount: Containerization.Mount {
         switch self.type {
         case .tmpfs:
@@ -1523,6 +1525,14 @@ extension Filesystem {
                     "\(Filesystem.CacheMode.vzRuntimeOptionKey)=\(cacheMode.asVZRuntimeOption)",
                     "\(Filesystem.SyncMode.vzRuntimeOptionKey)=\(syncMode.asVZRuntimeOption)",
                 ],
+            )
+        case .nbd(let format, let timeout):
+            return .block(
+                format: format,
+                source: self.source,
+                destination: self.destination,
+                options: self.options,
+                runtimeOptions: timeout.map { ["\(Filesystem.nbdTimeoutKey)=\($0)"] } ?? []
             )
         }
     }

@@ -403,9 +403,20 @@ public struct Parser {
         "virtiofs",
         "bind",
         "tmpfs",
+        "nbd",
     ]
 
     public static let defaultDirectives = ["type": "virtiofs"]
+
+    private static let nbdType = "nbd"
+    private static let defaultNBDFormat = "ext4"
+
+    private enum NBDScheme: String, CaseIterable {
+        case nbd
+        case nbds
+        case nbdUnix = "nbd+unix"
+        case nbdsUnix = "nbds+unix"
+    }
 
     public static func tmpfsMounts(_ mounts: [String]) throws -> [Filesystem] {
         var result: [Filesystem] = []
@@ -458,11 +469,11 @@ public struct Parser {
         }
         var directives = defaultDirectives
         for part in parts {
-            let keyVal = part.split(separator: "=", maxSplits: 2)
+            let keyVal = part.split(separator: "=", maxSplits: 1)
             var key = String(keyVal[0])
             var skipValue = false
             switch key {
-            case "type", "size", "mode":
+            case "type", "size", "mode", "format", "timeout":
                 break
             case "source", "src":
                 key = "source"
@@ -487,6 +498,8 @@ public struct Parser {
         var fs = Filesystem()
         var isVolume = false
         var volumeName = ""
+        var nbdFormat = Self.defaultNBDFormat
+        var nbdTimeout: TimeInterval?
         for (key, val) in directives {
             var val = val
             let type = directives["type"] ?? ""
@@ -504,6 +517,8 @@ public struct Parser {
                     fs.source = "tmpfs"
                 case "volume":
                     isVolume = true
+                case Self.nbdType:
+                    break
                 default:
                     throw ContainerizationError(.invalidArgument, message: "unsupported mount type \(val)")
                 }
@@ -526,8 +541,24 @@ public struct Parser {
                 if type != "tmpfs" {
                     throw ContainerizationError(.invalidArgument, message: "unsupported option mode for \(type) mount")
                 }
+                guard UInt32(val, radix: 8) != nil else {
+                    throw ContainerizationError(.invalidArgument, message: "invalid tmpfs mode \(val): must be octal, e.g. 1777")
+                }
                 let s = "mode=\(val)"
                 fs.options.append(s)
+            case "format":
+                guard type == Self.nbdType else {
+                    throw ContainerizationError(.invalidArgument, message: "unsupported option format for \(type) mount")
+                }
+                nbdFormat = val
+            case "timeout":
+                guard type == Self.nbdType else {
+                    throw ContainerizationError(.invalidArgument, message: "unsupported option timeout for \(type) mount")
+                }
+                guard let seconds = TimeInterval(val), seconds.isFinite, seconds > 0 else {
+                    throw ContainerizationError(.invalidArgument, message: "invalid nbd timeout \(val): must be a positive number of seconds")
+                }
+                nbdTimeout = seconds
             case "source":
                 switch type {
                 case "virtiofs", "bind":
@@ -552,6 +583,9 @@ public struct Parser {
                     // This is a named volume
                     volumeName = val
                     fs.source = val
+                case Self.nbdType:
+                    try Self.validateNBDURL(val)
+                    fs.source = val
                 case "tmpfs":
                     throw ContainerizationError(.invalidArgument, message: "cannot specify source for tmpfs mount")
                 default:
@@ -562,6 +596,14 @@ public struct Parser {
             default:
                 throw ContainerizationError(.invalidArgument, message: "unknown mount directive \(key)")
             }
+        }
+
+        if directives["type"] == Self.nbdType {
+            guard !fs.source.isEmpty else {
+                throw ContainerizationError(.invalidArgument, message: "nbd mount requires a source URL: \(mount)")
+            }
+            return .filesystem(
+                .nbd(url: fs.source, destination: fs.destination, format: nbdFormat, timeout: nbdTimeout, options: fs.options))
         }
 
         guard isVolume else {
@@ -581,6 +623,30 @@ public struct Parser {
                 options: fs.options,
                 isAnonymous: isAnonymous
             ))
+    }
+
+    // Valid sources:
+    //   nbd://host[:port][/export]
+    //   nbds://host[:port][/export]
+    //   nbd+unix:///[export]?socket=/path/to/sock
+    //   nbds+unix:///[export]?socket=/path/to/sock
+    private static func validateNBDURL(_ val: String) throws {
+        guard let url = URLComponents(string: val), let scheme = url.scheme.flatMap(NBDScheme.init) else {
+            let schemes = NBDScheme.allCases.map { "\($0.rawValue)://" }.joined(separator: ", ")
+            throw ContainerizationError(.invalidArgument, message: "invalid nbd source \(val): expected \(schemes) URL")
+        }
+
+        switch scheme {
+        case .nbd, .nbds:
+            guard url.host?.isEmpty == false else {
+                throw ContainerizationError(.invalidArgument, message: "invalid nbd source \(val): missing host")
+            }
+        case .nbdUnix, .nbdsUnix:
+            let socket = url.queryItems?.first { $0.name == "socket" }?.value
+            guard socket?.isEmpty == false else {
+                throw ContainerizationError(.invalidArgument, message: "invalid nbd source \(val): missing socket query")
+            }
+        }
     }
 
     public static func volumes(_ rawVolumes: [String], relativeTo basePath: URL? = nil) throws -> [VolumeOrFilesystem] {
@@ -664,7 +730,7 @@ public struct Parser {
     public static func validateMount(_ mount: VolumeOrFilesystem) throws {
         switch mount {
         case .filesystem(let fs):
-            if !fs.isTmpfs {
+            if !fs.isTmpfs && !fs.isNBD {
                 if !fs.source.isAbsolutePath() {
                     throw ContainerizationError(
                         .invalidArgument, message: "\(fs.source) is not an absolute path on the host")

@@ -60,6 +60,7 @@ public struct Filesystem: Sendable, Codable {
         case volume(name: String, format: String, cache: CacheMode, sync: SyncMode)
         case virtiofs
         case tmpfs
+        case nbd(format: String, timeout: TimeInterval?)
     }
 
     /// Type of the filesystem.
@@ -115,6 +116,18 @@ public struct Filesystem: Sendable, Codable {
         )
     }
 
+    /// A network block device. The URL is kept verbatim, e.g. `nbd://host:10809`.
+    public static func nbd(
+        url: String, destination: String, format: String, timeout: TimeInterval?, options: MountOptions
+    ) -> Filesystem {
+        .init(
+            type: .nbd(format: format, timeout: timeout),
+            source: url,
+            destination: destination,
+            options: options
+        )
+    }
+
     /// A vritiofs backed filesystem providing a directory.
     public static func virtiofs(source: String, destination: String, options: MountOptions) -> Filesystem {
         .init(
@@ -139,6 +152,7 @@ public struct Filesystem: Sendable, Codable {
         switch type {
         case .block(_, _, _): true
         case .volume(_, _, _, _): true
+        case .nbd(_, _): true
         default: false
         }
     }
@@ -171,6 +185,14 @@ public struct Filesystem: Sendable, Codable {
     public var isVirtiofs: Bool {
         switch type {
         case .virtiofs: true
+        default: false
+        }
+    }
+
+    /// Returns true if the Filesystem is a network block device.
+    public var isNBD: Bool {
+        switch type {
+        case .nbd(_, _): true
         default: false
         }
     }
