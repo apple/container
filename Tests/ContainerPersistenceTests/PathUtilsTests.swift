@@ -91,16 +91,17 @@ struct PathUtilsTests {
         #expect(try Self.isExcludedFromBackup(snapshots))
         #expect(try !Self.isExcludedFromBackup(volumes))
 
-        var included = URLResourceValues()
-        included.isExcludedFromBackup = false
-        var mutableSnapshots = snapshots
-        try mutableSnapshots.setResourceValues(included)
-        try PathUtils.createDirectoryExcludingFromBackup(snapshots)
-        #expect(try !Self.isExcludedFromBackup(snapshots))
+        // `volumes` already exists and is included in backups, so it must stay included.
+        // Don't clear the exclusion on `snapshots` and read it back instead: the system can
+        // still be writing the exclusion set above when the read happens, so that read
+        // sometimes sees it excluded again (#2474).
+        try PathUtils.createDirectoryExcludingFromBackup(volumes)
+        #expect(try !Self.isExcludedFromBackup(volumes))
     }
 
     private static func isExcludedFromBackup(_ url: URL) throws -> Bool {
-        let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        // Read through a new URL so a value cached by an earlier read can't be returned.
+        let values = try URL(fileURLWithPath: url.path, isDirectory: true).resourceValues(forKeys: [.isExcludedFromBackupKey])
         return values.isExcludedFromBackup == true
     }
 }
