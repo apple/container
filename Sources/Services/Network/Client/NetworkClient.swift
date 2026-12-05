@@ -90,6 +90,22 @@ extension NetworkClient {
         return (attachment, additionalData)
     }
 
+    /// Keep the preferred IPv4 addresses of `macAddresses` and of attached MAC addresses, and forget all others.
+    public func retain(macAddresses: [MACAddress]) async throws {
+        try await send(.retain, macAddresses: macAddresses)
+    }
+
+    /// Forget the preferred IPv4 addresses of `macAddresses`.
+    public func forget(macAddresses: [MACAddress]) async throws {
+        try await send(.forget, macAddresses: macAddresses)
+    }
+
+    private func send(_ route: NetworkRoutes, macAddresses: [MACAddress]) async throws {
+        let request = XPCMessage(route: route.rawValue)
+        request.set(key: NetworkKeys.macAddresses.rawValue, value: try JSONEncoder().encode(macAddresses))
+        _ = try await createClient().send(request)
+    }
+
     /// Look up a name on the network.
     ///
     /// The name can be the hostname of an attachment, an alias of it, or a name below a subtree alias.
