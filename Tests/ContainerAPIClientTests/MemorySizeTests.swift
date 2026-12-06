@@ -90,4 +90,20 @@ struct MemorySizeTests {
         let size = try MemorySize("2048mb")
         #expect(size.toUInt64(unit: .mebibytes) == 2048)
     }
+
+    // 8192p is 2^63 bytes, one more than an Int64 can hold.
+    @Test(arguments: ["8192p", "16384p", "99999999999999999999999", "99999999999999999999999p"])
+    func testOutOfRangeSizeThrows(input: String) {
+        #expect {
+            _ = try MemorySize(input)
+        } throws: { error in
+            String(describing: error).contains("out of range")
+        }
+    }
+
+    @Test func testLargestInRangeSize() throws {
+        let size = try MemorySize("8191p")
+        #expect(size.toUInt64(unit: .bytes) == UInt64(8191) << 50)
+        #expect(size.formatted == "8191pb")
+    }
 }

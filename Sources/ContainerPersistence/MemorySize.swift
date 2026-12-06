@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationError
 import Foundation
 
 /// This is a thin wrapper around Measurement<UnitInformationStorage> to enable
@@ -25,7 +26,14 @@ public struct MemorySize: Codable, Sendable, Equatable, CustomStringConvertible 
     public let measurement: Measurement<UnitInformationStorage>
 
     public init(_ string: String) throws {
-        self.measurement = try .parse(parsing: string)
+        let measurement = try Measurement<UnitInformationStorage>.parse(parsing: string)
+        // `formatted` and `toUInt64(unit:)` convert with `Int64(_:)` and `UInt64(_:)`, which trap
+        // outside their range, so reject a size whose byte count doesn't fit in an `Int64`.
+        // `Double(Int64.max)` rounds up to 2^63, so the strict comparison keeps it in range.
+        guard measurement.converted(to: .bytes).value < Double(Int64.max) else {
+            throw ContainerizationError(.invalidArgument, message: "memory size '\(string)' is out of range")
+        }
+        self.measurement = measurement
     }
 
     public init(from decoder: any Decoder) throws {

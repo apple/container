@@ -87,6 +87,12 @@ struct MachineConfigTests {
         #expect(decoded.kernelPath == FilePath("/some/vmlinux"))
     }
 
+    @Test func withOutOfRangeMemoryThrows() {
+        #expect(throws: (any Error).self) {
+            _ = try MachineConfig.default.with(["memory": "99999999999999999999999p"])
+        }
+    }
+
     @Test func settableKeysIncludeNewFields() {
         let keys = MachineConfig.settableKeys.map(\.key)
         #expect(keys.contains("virtualization"))
