@@ -26,7 +26,14 @@ public struct MemorySize: Codable, Sendable, Equatable, CustomStringConvertible 
     public let measurement: Measurement<UnitInformationStorage>
 
     public init(_ string: String) throws {
-        let measurement = try Measurement<UnitInformationStorage>.parse(parsing: string)
+        // `Measurement.parse(parsing:)` doesn't accept a sign, so check for one here to report a
+        // negative size as such. A negative zero is zero, so it is accepted.
+        let trimmed = string.trimmingCharacters(in: .whitespaces)
+        let isNegative = trimmed.hasPrefix("-")
+        let measurement = try Measurement<UnitInformationStorage>.parse(parsing: isNegative ? String(trimmed.dropFirst()) : string)
+        guard !isNegative || measurement.value == 0 else {
+            throw ContainerizationError(.invalidArgument, message: "memory size '\(string)' is negative")
+        }
         // `formatted` and `toUInt64(unit:)` convert with `Int64(_:)` and `UInt64(_:)`, which trap
         // outside their range, so reject a size whose byte count doesn't fit in an `Int64`.
         // `Double(Int64.max)` rounds up to 2^63, so the strict comparison keeps it in range.

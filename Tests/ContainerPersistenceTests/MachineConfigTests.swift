@@ -93,6 +93,14 @@ struct MachineConfigTests {
         }
     }
 
+    @Test func withNegativeMemoryThrows() {
+        #expect {
+            _ = try MachineConfig.default.with(["memory": "-1g"])
+        } throws: { error in
+            String(describing: error).contains("is negative")
+        }
+    }
+
     @Test func settableKeysIncludeNewFields() {
         let keys = MachineConfig.settableKeys.map(\.key)
         #expect(keys.contains("virtualization"))

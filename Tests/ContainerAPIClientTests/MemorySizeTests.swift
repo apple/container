@@ -101,6 +101,32 @@ struct MemorySizeTests {
         }
     }
 
+    // Byte counts above Int64.max but within UInt64.max: Int64.max + 1, UInt64.max, and 16383p.
+    @Test(arguments: ["9223372036854775808", "18446744073709551615", "16383p"])
+    func testSizeBetweenInt64MaxAndUInt64MaxThrows(input: String) {
+        #expect {
+            _ = try MemorySize(input)
+        } throws: { error in
+            String(describing: error).contains("out of range")
+        }
+    }
+
+    @Test(arguments: ["-1", "-1g", "-0.5m", " -512kb", "-8192p"])
+    func testNegativeSizeThrows(input: String) {
+        #expect {
+            _ = try MemorySize(input)
+        } throws: { error in
+            String(describing: error).contains("is negative")
+        }
+    }
+
+    @Test(arguments: [("-0", "0b"), ("-0g", "0gb")])
+    func testNegativeZeroIsZero(input: String, expected: String) throws {
+        let size = try MemorySize(input)
+        #expect(size.toUInt64(unit: .bytes) == 0)
+        #expect(size.formatted == expected)
+    }
+
     @Test func testLargestInRangeSize() throws {
         let size = try MemorySize("8191p")
         #expect(size.toUInt64(unit: .bytes) == UInt64(8191) << 50)
