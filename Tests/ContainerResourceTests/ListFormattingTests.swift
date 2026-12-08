@@ -38,6 +38,12 @@ struct TableOutputTests {
     }
 
     @Test
+    func emptyRowDoesNotTrap() {
+        #expect(TableOutput(rows: [[]]).format() == "")
+        #expect(TableOutput(rows: [["ID", "NAME"], [], ["1", "Ada"]]).format() == "ID  NAME\n\n1   Ada")
+    }
+
+    @Test
     func headerOnlyRow() {
         #expect(TableOutput(rows: [["ID", "NAME"]]).format() == "ID  NAME")
     }
