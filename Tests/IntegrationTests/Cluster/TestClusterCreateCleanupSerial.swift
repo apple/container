@@ -73,6 +73,53 @@ struct TestClusterCreateCleanupSerial {
         }
     }
 
+    /// While a create is still provisioning, it has no running nodes, so a second create for the
+    /// same name used to treat its record as stale and replace it. The second create must fail instead.
+    @Test func testConcurrentCreateOfSameNameFails() async throws {
+        try await ContainerFixture.with { f in
+            let name = "cluster-\(f.testID)"
+            let first = Task.detached { try f.createCluster(name: name) }
+            try await f.waitForClusterState(name: name, "creating")
+
+            let second = try f.run(["cluster", "create", "--name", name, "--workers", "1"])
+            print("[cluster-create-cleanup] second cluster create stderr: \(second.error)")
+            #expect(second.status != 0)
+            #expect(second.error.contains("already being created"))
+
+            _ = try await first.value
+            #expect(try f.clusterState(name: name) == "running")
+            #expect(throws: (any Error).self) { try f.getContainerStatus("\(name)-worker-1") }
+        }
+    }
+
+    /// Interrupting `cluster create` closes its connection to the cluster service, which must
+    /// tear down the nodes it started and remove the cluster record.
+    @Test func testInterruptedCreateTearsDownNodes() async throws {
+        try await ContainerFixture.with { f in
+            let name = "cluster-\(f.testID)"
+            f.addCleanup { _ = try? f.run(["cluster", "delete", "--name", name]) }
+            try f.restoreWarmupImage(.kindestNodeV1_35_5)
+
+            let create = Task.detached { try f.run(["cluster", "create", "--name", name]) }
+            try await f.waitForContainerRunning(name, attempts: 120)
+
+            let interrupt = Process()
+            interrupt.executableURL = URL(filePath: "/usr/bin/pkill")
+            interrupt.arguments = ["-INT", "-f", "create --name \(name)"]
+            try interrupt.run()
+            interrupt.waitUntilExit()
+            #expect(try await create.value.status != 0)
+
+            var removed = false
+            for _ in 0..<60 where !removed {
+                removed = (try? f.getContainerStatus(name)) == nil
+                if !removed { try await Task.sleep(for: .seconds(1)) }
+            }
+            #expect(removed)
+            #expect(throws: (any Error).self) { try f.clusterState(name: name) }
+        }
+    }
+
     /// Invalid `--workers` values must be rejected before any node is created.
     @Test(arguments: ["count=0,cpus=4", "memory=x", "cpus=0", "1025"])
     func testInvalidWorkersFailsBeforeCreatingNodes(_ workers: String) async throws {

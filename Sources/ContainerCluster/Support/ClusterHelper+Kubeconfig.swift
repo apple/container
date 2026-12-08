@@ -24,6 +24,24 @@ import SystemPackage
 import Yams
 
 extension ClusterHelper {
+    /// Fetches the cluster's admin kubeconfig and merges it into `targetPath`, `$KUBECONFIG` or `~/.kube/config`.
+    static func writeConfig(name: String, fqdn: String?, targetPath: FilePath? = nil, setCurrentContext: Bool = false, log: Logger) async throws {
+        let client = ContainerClient()
+        let rawConfig = try await fetchConfig(containerId: name, client: client, log: log)
+        let config = try await transformConfig(rawConfig, containerId: name, fqdn: fqdn, client: client)
+        try mergeConfig(config, containerId: name, targetPath: targetPath, setCurrentContext: setCurrentContext, log: log)
+    }
+
+    /// Writes the kubeconfig of a cluster that has just come up. The cluster runs without it, so failures are only logged.
+    static func writeConfigAfterStart(name: String, fqdn: String?, log: Logger) async {
+        do {
+            try await writeConfig(name: name, fqdn: fqdn, setCurrentContext: true, log: log)
+        } catch {
+            log.warning("failed to write kubeconfig", metadata: ["name": "\(name)", "error": "\(error)"])
+            log.info("cluster is running; use 'container cluster write-config --name \(name)' to write the kubeconfig")
+        }
+    }
+
     // MARK: - Kubeconfig
 
     private static var kubeconfigDir: FilePath {

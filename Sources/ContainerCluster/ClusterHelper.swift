@@ -286,7 +286,7 @@ extension ClusterResource: ListDisplayable {
 
     var stateText: String {
         switch status.state {
-        case .running, .stopped:
+        case .running, .stopped, .creating:
             return status.state.rawValue
         case .degraded:
             let nodes = status.nodes

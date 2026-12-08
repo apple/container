@@ -20,6 +20,7 @@ import Foundation
 
 public enum ClusterServiceXPCKeys: String {
     case configuration
+    case options
     case name
     case cluster
     case clusters

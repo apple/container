@@ -15,10 +15,12 @@
 //===----------------------------------------------------------------------===//
 
 #if os(macOS)
+import ContainerAPIClient
 import ContainerResource
 import ContainerXPC
 import ContainerizationError
 import Foundation
+import TerminalProgress
 
 /// Client for the `container-core-clusters` XPC service.
 public struct ClusterClient: Sendable {
@@ -31,9 +33,9 @@ public struct ClusterClient: Sendable {
     }
 
     @discardableResult
-    private func send(_ message: XPCMessage) async throws -> XPCMessage {
+    private func send(_ message: XPCMessage, responseTimeout: Duration? = .seconds(30)) async throws -> XPCMessage {
         do {
-            return try await xpcClient.send(message, responseTimeout: .seconds(30))
+            return try await xpcClient.send(message, responseTimeout: responseTimeout)
         } catch let error as ContainerizationError where error.code == .interrupted {
             throw ContainerizationError(
                 .interrupted,
@@ -43,11 +45,25 @@ public struct ClusterClient: Sendable {
         }
     }
 
-    /// Records a new cluster and returns it. Throws `.exists` if a live cluster with that name is already recorded.
-    public func create(configuration: ClusterConfiguration) async throws -> ClusterResource {
+    /// Records the cluster, provisions its nodes and returns it once it is ready.
+    ///
+    /// Throws `.exists` if a live cluster with that name is recorded or one is already being created.
+    /// Cancelling the calling task closes the connection, and the service tears down the nodes it started.
+    public func create(
+        configuration: ClusterConfiguration,
+        options: ClusterCreateOptions,
+        progressUpdate: ProgressUpdateHandler? = nil
+    ) async throws -> ClusterResource {
         let request = XPCMessage(route: .clusterCreate)
         request.set(key: .configuration, value: try JSONEncoder().encode(configuration))
-        let reply = try await send(request)
+        request.set(key: .options, value: try JSONEncoder().encode(options))
+        var progressUpdateClient: ProgressUpdateClient?
+        if let progressUpdate {
+            progressUpdateClient = await ProgressUpdateClient(for: progressUpdate, request: request)
+        }
+        // Pulling the node image and bootstrapping Kubernetes take minutes.
+        let reply = try await send(request, responseTimeout: nil)
+        await progressUpdateClient?.finish()
         guard let data = reply.dataNoCopy(key: .cluster) else {
             throw ContainerizationError(.internalError, message: "missing cluster in reply")
         }

@@ -31,6 +31,34 @@ extension ContainerFixture {
         return FileManager.default.fileExists(atPath: shim.path)
     }
 
+    /// The cluster's `status.state` as `cluster list` reports it.
+    func clusterState(name: String) throws -> String {
+        let list = try run(["cluster", "list", "--format", "json"]).check()
+        guard let clusters = try JSONSerialization.jsonObject(with: list.outputData) as? [[String: Any]] else {
+            throw CommandError.executionFailed("cluster list output is not a JSON array")
+        }
+        for cluster in clusters {
+            let configuration = cluster["configuration"] as? [String: Any]
+            guard configuration?["name"] as? String == name else {
+                continue
+            }
+            guard let status = cluster["status"] as? [String: Any], let state = status["state"] as? String else {
+                throw CommandError.executionFailed("cluster \(name) has no status.state")
+            }
+            return state
+        }
+        throw CommandError.executionFailed("cluster \(name) not found in cluster list output")
+    }
+
+    /// Polls `cluster list` until the cluster reports `state`.
+    func waitForClusterState(name: String, _ state: String, maxAttempts: Int = 120) async throws {
+        for _ in 0..<maxAttempts {
+            if (try? clusterState(name: name)) == state { return }
+            try await Task.sleep(for: .seconds(1))
+        }
+        throw CommandError.executionFailed("cluster \(name) did not reach state \(state) within \(maxAttempts)s")
+    }
+
     /// Creates a cluster from the warmed-up kind node image and registers its deletion as cleanup.
     /// If creation fails, dumps environment and node diagnostics before throwing.
     @discardableResult

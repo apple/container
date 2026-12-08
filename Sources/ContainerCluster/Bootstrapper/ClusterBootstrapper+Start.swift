@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 import ContainerAPIClient
+import ContainerClusterServiceClient
 import ContainerPersistence
 import ContainerResource
 import ContainerizationError
@@ -28,13 +29,25 @@ private struct StartedWorker: Sendable {
 
 extension ClusterBootstrapper {
     /// Builds a bootstrapper with a provisioner for each node in a stored cluster configuration.
-    public init(configuration: ClusterConfiguration, containerSystemConfig: ContainerSystemConfig) throws {
+    ///
+    /// - Parameter options: The settings for nodes that do not exist yet. Omit them to start existing nodes.
+    public init(
+        configuration: ClusterConfiguration, options: ClusterCreateOptions? = nil, containerSystemConfig: ContainerSystemConfig
+    ) throws {
         var controlPlane: LinuxNodeProvisioner?
         var workers: [LinuxNodeProvisioner] = []
         for node in configuration.nodes {
+            let resources = node.name == configuration.name ? options?.controlPlane : options?.workers.dropFirst(workers.count).first
             let provisioner = try LinuxNodeProvisioner(
                 name: node.name, clusterName: configuration.name, roles: node.roles,
-                containerSystemConfig: containerSystemConfig)
+                nodeImage: options?.nodeImage, cpus: resources?.cpus, memory: resources?.memory,
+                registryScheme: options?.registryScheme ?? "https",
+                maxConcurrentDownloads: options?.maxConcurrentDownloads ?? 3,
+                remove: configuration.remove,
+                containerSystemConfig: containerSystemConfig,
+                fqdn: configuration.fqdn,
+                sharedImageStore: configuration.sharedImageStore,
+                hostEnvironment: options?.environment ?? ProcessInfo.processInfo.environment)
             if node.name == configuration.name {
                 controlPlane = provisioner
             } else {
@@ -153,14 +166,6 @@ extension ClusterBootstrapper {
         }
 
         progress("Writing kubeconfig")
-        do {
-            let rawConfig = try await ClusterHelper.fetchConfig(containerId: name, client: client, log: log)
-            let kubeConfig = try await ClusterHelper.transformConfig(
-                rawConfig, containerId: name, fqdn: configuration.fqdn, client: client)
-            try ClusterHelper.mergeConfig(kubeConfig, containerId: name, setCurrentContext: true, log: log)
-        } catch {
-            log.warning("failed to write kubeconfig", metadata: ["name": "\(name)", "error": "\(error)"])
-            log.info("cluster is running; use 'container cluster write-config --name \(name)' to write the kubeconfig")
-        }
+        await ClusterHelper.writeConfigAfterStart(name: name, fqdn: configuration.fqdn, log: log)
     }
 }

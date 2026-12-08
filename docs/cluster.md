@@ -65,6 +65,8 @@ container cluster list
 
 Add `--nodes` to show one row per node instead of one row per cluster. Clusters created with an earlier version are not listed.
 
+The cluster service creates the nodes, so a cluster shows as `creating` until `container cluster create` finishes. Another create or a delete of that cluster fails until then. Interrupting `container cluster create`, for example with Ctrl-C, removes the nodes it started.
+
 ### Cluster lifecycle
 
 Create a cluster, use it with kubectl, stop and start it as needed, and delete it when finished:

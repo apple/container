@@ -82,3 +82,26 @@ func makeConfig(_ name: String, workers: UInt = 0) -> ClusterConfiguration {
     }
     return try! ClusterConfiguration(name: name, kubernetesVersion: "v1.35.5", cni: nil, fqdn: nil, nodes: nodes)
 }
+
+let testOptions = ClusterCreateOptions(nodeImage: "docker.io/kindest/node:v1.35.5")
+
+/// Holds a test provisioner at a point of the test's choosing.
+final class Gate: Sendable {
+    private let reached = AsyncStream<Void>.makeStream()
+    private let opened = AsyncStream<Void>.makeStream()
+
+    /// Called by the provisioner: reports that it got here.
+    func arrive() { reached.continuation.yield() }
+
+    /// Called by the provisioner: reports that it got here and waits for `open()`.
+    func pass() async {
+        arrive()
+        for await _ in opened.stream { return }
+    }
+
+    func waitForArrival() async {
+        for await _ in reached.stream { return }
+    }
+
+    func open() { opened.continuation.yield() }
+}

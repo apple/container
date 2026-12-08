@@ -119,24 +119,6 @@ struct TestClusterStartStopSerial {
         print("=== END DNS FAILURE STATE ===")
     }
 
-    private func clusterState(_ f: ContainerFixture, name: String) throws -> String {
-        let list = try f.run(["cluster", "list", "--format", "json"]).check()
-        guard let clusters = try JSONSerialization.jsonObject(with: list.outputData) as? [[String: Any]] else {
-            throw CommandError.executionFailed("cluster list output is not a JSON array")
-        }
-        for cluster in clusters {
-            let configuration = cluster["configuration"] as? [String: Any]
-            guard configuration?["name"] as? String == name else {
-                continue
-            }
-            guard let status = cluster["status"] as? [String: Any], let state = status["state"] as? String else {
-                throw CommandError.executionFailed("cluster \(name) has no status.state")
-            }
-            return state
-        }
-        throw CommandError.executionFailed("cluster \(name) not found in cluster list output")
-    }
-
     private func startedDate(_ f: ContainerFixture, name: String) throws -> String {
         let inspect = try f.run(["inspect", name]).check()
         guard let containers = try JSONSerialization.jsonObject(with: inspect.outputData) as? [[String: Any]],
@@ -171,7 +153,7 @@ struct TestClusterStartStopSerial {
             #expect(try f.getContainerStatus(name) == "stopped")
             try expectKubeconfigEntries(named: name)
 
-            #expect(try clusterState(f, name: name) == "stopped")
+            #expect(try f.clusterState(name: name) == "stopped")
 
             let start = try f.run(["cluster", "start", "--name", name])
             if start.status != 0 {
