@@ -41,9 +41,9 @@ struct TableOutput: Sendable {
 
         for rowIndex in 0..<self.rows.count {
             let row = self.rows[rowIndex]
-            for columnIndex in 0..<row.count - 1 {
+            for (columnIndex, cell) in row.dropLast().enumerated() {
                 let currentLength = (maxLengths[columnIndex] ?? 0) + self.spacing
-                let padded = row[columnIndex].padding(toLength: currentLength, withPad: " ", startingAt: 0)
+                let padded = cell.padding(toLength: currentLength, withPad: " ", startingAt: 0)
                 output += padded
             }
             output += row.last ?? ""
