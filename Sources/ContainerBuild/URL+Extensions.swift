@@ -28,7 +28,7 @@ extension String {
             value.removeLast()
         }
 
-        return value.removingPercentEncoding ?? value
+        return value
     }
 
     fileprivate var fs_components: [String] {

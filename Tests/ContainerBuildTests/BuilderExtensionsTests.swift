@@ -163,16 +163,17 @@ import Testing
         #expect(parentDir.parentOf(normalizedChild))
     }
 
-    @Test func testParentOfPercentEncoding() throws {
+    @Test func testParentOfKeepsPercentSequencesLiteral() throws {
         let parentDir = baseTempURL.appendingPathComponent("My dir4")
         let childDir = parentDir.appendingPathComponent("dir2 X")
         try createDirectory(at: childDir)
-        let parentEncoded = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4")
-        let childEncoded = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4/dir2%20X")
+        // `%20` in a file path is part of the name, not an encoded space.
+        let parentLiteral = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4")
+        let childLiteral = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4/dir2%20X")
         #expect(parentDir.parentOf(childDir))
-        #expect(parentEncoded.parentOf(childEncoded))
-        #expect(parentDir.parentOf(childEncoded))
-        #expect(parentEncoded.parentOf(childDir))
+        #expect(parentLiteral.parentOf(childLiteral))
+        #expect(false == parentDir.parentOf(childLiteral))
+        #expect(false == parentLiteral.parentOf(childDir))
     }
 
     @Test func testParentOfNonFileURL() throws {
@@ -262,17 +263,18 @@ import Testing
         #expect(try normalizedChild.relativeChildPath(to: parentDir) == "dir2/file")
     }
 
-    @Test func testRelativeChildPathPercentEncoding() throws {
+    @Test func testRelativeChildPathKeepsPercentSequencesLiteral() throws {
         let parentDir = baseTempURL.appendingPathComponent("My dir4")
         let childFile = parentDir.appendingPathComponent("dir2 X/file1")
         try createFile(at: childFile)
         #expect(try childFile.relativeChildPath(to: parentDir) == "dir2 X/file1")
 
-        let parentEncoded = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4")
-        let childEncoded = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4/dir2%20X/file1")
+        let parentLiteral = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4")
+        let childLiteral = URL(fileURLWithPath: baseTempURL.path + "/My%20dir4/dir2%20X/file1")
+        #expect(try childLiteral.relativeChildPath(to: parentLiteral) == "dir2%20X/file1")
 
-        #expect(try childEncoded.relativeChildPath(to: parentDir) == "dir2 X/file1")
-        #expect(try childEncoded.relativeChildPath(to: parentEncoded) == "dir2 X/file1")
+        let scoped = parentDir.appendingPathComponent("@scope%2Fpkg@1.0.0.patch")
+        #expect(try scoped.relativeChildPath(to: parentDir) == "@scope%2Fpkg@1.0.0.patch")
     }
 
     // MARK: - relativeChildPath Error Tests
@@ -324,14 +326,16 @@ import Testing
         #expect(file.cleanPath.contains(baseTempURL.lastPathComponent))
     }
 
-    @Test func testCleanPathWithPercentEncoding() throws {
+    @Test func testCleanPathKeepsPercentSequencesLiteral() throws {
         let fileWithSpace = baseTempURL.appendingPathComponent("my file")
         try createFile(at: fileWithSpace)
+        #expect(fileWithSpace.cleanPath.hasSuffix("/my file"))
 
-        let encodedPathString = baseTempURL.path + "/my%20file"
-        let urlFromString = URL(fileURLWithPath: encodedPathString)
+        let literal = URL(fileURLWithPath: baseTempURL.path + "/my%20file")
+        #expect(literal.cleanPath.hasSuffix("/my%20file"))
+        #expect(literal.cleanPath != fileWithSpace.cleanPath)
 
-        #expect(urlFromString.cleanPath == fileWithSpace.cleanPath)
-        #expect(urlFromString.cleanPath.hasSuffix("/my file"))
+        let scoped = baseTempURL.appendingPathComponent("@scope%2Fpkg@1.0.0.patch")
+        #expect(scoped.cleanPath.hasSuffix("/@scope%2Fpkg@1.0.0.patch"))
     }
 }
