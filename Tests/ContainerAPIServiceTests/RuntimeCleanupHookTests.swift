@@ -40,9 +40,10 @@ struct RuntimeCleanupHookTests {
         return try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
-    // An orphaned child is reaped by launchd asynchronously, so poll.
+    // An orphaned child is reaped by launchd asynchronously, so poll. This returns as soon as the
+    // process is gone, so the generous deadline only matters on a heavily loaded machine.
     private static func isGone(_ pid: pid_t) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             if kill(pid, 0) != 0 && errno == ESRCH {
                 return true
@@ -50,6 +51,33 @@ struct RuntimeCleanupHookTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         return false
+    }
+
+    /// Runs the hook against a plugin that records a pid in `marker` and then hangs, and returns after
+    /// the hook has timed out and killed it.
+    ///
+    /// The timeout is what's under test, so it has to expire after the plugin has started. How long a
+    /// shell takes to start depends on the load on the machine, and a plugin that is killed before it
+    /// writes `marker` leaves nothing to check. In that case, run it again with a longer timeout.
+    /// The script must write `marker` by renaming a temporary file, so that it is either absent or complete.
+    private static func runHungPlugin(
+        _ body: String,
+        marker: String
+    ) async throws -> (dir: URL, succeeded: Bool, timeout: Duration, elapsed: Duration) {
+        var timeout: Duration = .milliseconds(300)
+        while true {
+            let (plugin, dir) = try Self.script(body)
+            let start = ContinuousClock.now
+            let succeeded = await RuntimeCleanupHook.run(
+                plugin: Self.plugin(plugin), root: dir, id: "abc", log: Logger(label: "test"), timeout: timeout)
+            let elapsed = ContinuousClock.now - start
+            if FileManager.default.fileExists(atPath: dir.appendingPathComponent(marker).path) {
+                return (dir, succeeded, timeout, elapsed)
+            }
+            try? FileManager.default.removeItem(at: dir)
+            try #require(timeout < .seconds(30), "the plugin never started")
+            timeout = timeout * 2
+        }
     }
 
     @Test
@@ -83,21 +111,25 @@ struct RuntimeCleanupHookTests {
 
     @Test
     func killsAHungPlugin() async throws {
-        let (plugin, dir) = try Self.script(#"echo $$ > "$(dirname "$0")/pid"; trap '' TERM; sleep 30"#)
+        let (dir, succeeded, timeout, elapsed) = try await Self.runHungPlugin(
+            #"d=$(dirname "$0"); echo $$ > "$d/pid.tmp"; mv "$d/pid.tmp" "$d/pid"; trap '' TERM; sleep 30"#,
+            marker: "pid")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let start = ContinuousClock.now
-        #expect(await !RuntimeCleanupHook.run(plugin: Self.plugin(plugin), root: dir, id: "abc", log: Logger(label: "test"), timeout: .milliseconds(300)))
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(!succeeded)
+        // It returns soon after the timeout, not after the plugin's 30 second sleep.
+        #expect(elapsed < timeout + .seconds(5))
         #expect(try await Self.isGone(Self.pid(in: dir, file: "pid")))
     }
 
     @Test
     func killsThePluginsChildren() async throws {
-        let (plugin, dir) = try Self.script(#"sleep 30 & echo $! > "$(dirname "$0")/child"; wait"#)
+        let (dir, succeeded, _, _) = try await Self.runHungPlugin(
+            #"d=$(dirname "$0"); sleep 30 & echo $! > "$d/child.tmp"; mv "$d/child.tmp" "$d/child"; wait"#,
+            marker: "child")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        #expect(await !RuntimeCleanupHook.run(plugin: Self.plugin(plugin), root: dir, id: "abc", log: Logger(label: "test"), timeout: .milliseconds(300)))
+        #expect(!succeeded)
         #expect(try await Self.isGone(Self.pid(in: dir, file: "child")))
     }
 
