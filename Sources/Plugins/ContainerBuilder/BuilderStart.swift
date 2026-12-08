@@ -69,6 +69,7 @@ struct BuilderStart: AsyncParsableCommand {
             cpus: self.cpus,
             memory: self.memory,
             log: log,
+            debug: logOptions.debug,
             dnsNameservers: self.dns.nameservers,
             dnsDomain: self.dns.domain,
             dnsSearchDomains: self.dns.searchDomains,

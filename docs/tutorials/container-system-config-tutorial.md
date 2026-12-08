@@ -79,6 +79,7 @@ cpus = 2
 memory = "2048mb"
 rosetta = true
 image = "ghcr.io/apple/container-builder-shim/builder:0.11.0"
+debug = false
 
 [container]
 cpus = 8
