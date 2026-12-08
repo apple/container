@@ -108,6 +108,18 @@ You can also output statistics in JSON format for scripting:
 - **Block I/O**: Disk bytes read and written.
 - **Pids**: Number of processes running in the container.
 
+### Monitor container machine resource usage
+
+A running container machine is itself backed by a container, so `container machine stats` reports the same metrics for a machine, addressed by its name rather than the internal container id:
+
+```bash
+% container machine stats my-machine
+Machine ID  Cpu %  Memory Usage           Net Rx/Tx            Block I/O            Pids
+my-machine  0.42%  512.00 MiB / 2.00 GiB  1.20 KiB / 0.80 KiB  4.00 MiB / 0.00 KiB  7
+```
+
+It accepts the same `--no-stream` and `--format` options as `container stats`, and uses the default container machine when no ID is given.
+
 ## Disk usage
 
 Each container gets a macOS sparse disk image for its writable filesystem. Named
