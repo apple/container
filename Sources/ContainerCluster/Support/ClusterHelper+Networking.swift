@@ -46,11 +46,12 @@ extension ClusterHelper {
         """
     }
 
-    /// Returns the proxy env vars for a node. NO_PROXY is the host's value, then the cluster CIDRs, then the control-plane host.
+    /// Returns the proxy env vars for a node, taking values from `hostEnvironment` rather than the current process,
+    /// which may be the cluster service. NO_PROXY is the host's value, then the cluster CIDRs, then the control-plane host.
     public static func nodeProxyEnv(hostEnvironment: [String: String], controlPlaneHost: String) -> [String] {
         let bypass = "192.168.0.0/16,\(podSubnet),\(serviceSubnet),\(controlPlaneHost)"
-        return proxyEnvVars.map { name in
-            guard name.uppercased() == "NO_PROXY" else { return name }
+        return proxyEnvVars.compactMap { name in
+            guard name.uppercased() == "NO_PROXY" else { return hostEnvironment[name].map { "\(name)=\($0)" } }
             let existing = hostEnvironment[name] ?? hostEnvironment[name == "NO_PROXY" ? "no_proxy" : "NO_PROXY"] ?? ""
             let augmented = existing.isEmpty ? bypass : "\(existing),\(bypass)"
             return "\(name)=\(augmented)"

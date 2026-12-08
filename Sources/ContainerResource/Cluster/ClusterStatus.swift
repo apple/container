@@ -21,6 +21,8 @@ public enum ClusterState: String, Codable, Sendable {
     case running
     case degraded
     case stopped
+    /// `ClusterService` is still provisioning the cluster's nodes.
+    case creating
 }
 
 /// The runtime state of a single cluster node.

@@ -21,7 +21,7 @@ import Logging
 /// Bootstraps a Kubernetes cluster out of nodes managed by `NodeProvisioner`s.
 ///
 /// The bootstrapper owns the cluster-level sequence: starting the control plane, running
-/// kubeadm init, joining workers, waiting for readiness and writing the kubeconfig.
+/// kubeadm init, joining workers and waiting for readiness.
 /// The caller decides the topology by supplying the provisioners; the bootstrapper delegates
 /// the per-node lifecycle to them. `NodeProvisioner` is the extension point for new kinds
 /// of node.
@@ -83,18 +83,23 @@ public struct ClusterBootstrapper: Sendable {
         }
     }
 
-    /// Creates the cluster and merges its kubeconfig. On failure, tears down every
-    /// node this bootstrapper started and removes the kubeconfig entries before re-throwing.
+    /// Creates the cluster. It does not write a kubeconfig: that belongs to the caller, whose
+    /// `KUBECONFIG` decides where it goes. On failure or cancellation, tears down every node this
+    /// bootstrapper started before re-throwing.
     ///
     /// - Parameters:
     ///   - progress: Called with a description at the start of each step.
     ///   - log: Logger for node and bootstrap steps.
-    /// - Throws: The first error from a provisioner or bootstrap step, after cleanup.
-    public func create(progress: @Sendable (String) -> Void, log: Logger) async throws {
+    /// - Throws: The first error from a provisioner or bootstrap step, or `CancellationError`, after cleanup.
+    public func create(progress: @Sendable (String) async -> Void, log: Logger) async throws {
         let provisioner = controlPlane
         try validateNodeNames()
+        func step(_ description: String) async throws {
+            try Task.checkCancellation()
+            await progress(description)
+        }
 
-        progress("Starting cluster")
+        try await step("Starting cluster")
         try await provisioner.provision(log: log)
 
         let client = ContainerClient()
@@ -106,7 +111,7 @@ public struct ClusterBootstrapper: Sendable {
 
             let controlPlaneEndpoint = ClusterHelper.controlPlaneEndpointHost(clusterName: name, fqdn: fqdn)
 
-            progress("Running kubeadm init")
+            try await step("Running kubeadm init")
             try await bootstrapControlPlane(
                 nodeID: name, apiServerSANs: sans, advertiseAddress: vmIP,
                 controlPlaneEndpoint: controlPlaneEndpoint,
@@ -117,7 +122,7 @@ public struct ClusterBootstrapper: Sendable {
                 let (token, caCertHash) = try await createJoinToken(nodeID: name, client: client)
                 let joinEndpoint = "\(controlPlaneEndpoint):\(ClusterHelper.clusterContainerPort)"
                 for workerProvisioner in workers {
-                    progress("Joining worker \(workerProvisioner.name)")
+                    try await step("Joining worker \(workerProvisioner.name)")
                     try await workerProvisioner.provision(log: log)
                     startedWorkers.append(workerProvisioner)
                     if fqdn == nil {
@@ -135,28 +140,20 @@ public struct ClusterBootstrapper: Sendable {
             }
 
             if skipCNI {
-                progress("Waiting for API server")
+                try await step("Waiting for API server")
                 try await ClusterHelper.waitForAPIServer(containerId: name, client: client, log: log)
             } else {
-                progress("Waiting for cluster to be ready")
+                try await step("Waiting for cluster to be ready")
                 try await ClusterHelper.waitForReady(containerId: name, client: client, log: log)
             }
-
-            progress("Writing kubeconfig")
-            let rawConfig = try await ClusterHelper.fetchConfig(containerId: name, client: client, log: log)
-            let kubeConfig = try await ClusterHelper.transformConfig(rawConfig, containerId: name, fqdn: fqdn, client: client)
-            do {
-                try ClusterHelper.mergeConfig(kubeConfig, containerId: name, setCurrentContext: true, log: log)
-            } catch {
-                log.warning("failed to write kubeconfig", metadata: ["name": "\(name)", "error": "\(error)"])
-                log.info("cluster is running; use 'container cluster write-config --name \(name)' to write the kubeconfig")
-            }
         } catch {
-            for workerProvisioner in startedWorkers {
-                try? await workerProvisioner.teardown(log: log)
-            }
-            try? await provisioner.teardown(log: log)
-            try? ClusterHelper.removeConfig(containerId: name, log: log)
+            // An unstructured task does not inherit cancellation, so a cancelled create still removes every node.
+            let startedNodes = startedWorkers + [provisioner]
+            await Task {
+                for node in startedNodes {
+                    try? await node.teardown(log: log)
+                }
+            }.value
             throw error
         }
     }

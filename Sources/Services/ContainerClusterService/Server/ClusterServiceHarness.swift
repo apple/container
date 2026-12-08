@@ -14,12 +14,14 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerAPIClient
 import ContainerClusterServiceClient
 import ContainerResource
 import ContainerXPC
 import ContainerizationError
 import Foundation
 import Logging
+import TerminalProgress
 
 public struct ClusterServiceHarness: Sendable {
     let log: Logger
@@ -30,15 +32,19 @@ public struct ClusterServiceHarness: Sendable {
         self.service = service
     }
 
-    static func decodeConfiguration(_ message: XPCMessage) throws -> ClusterConfiguration {
-        guard let data = message.dataNoCopy(key: .configuration) else {
-            throw ContainerizationError(.invalidArgument, message: "missing cluster configuration")
+    static func decode<T: Decodable>(_ type: T.Type, key: ClusterServiceXPCKeys, from message: XPCMessage) throws -> T {
+        guard let data = message.dataNoCopy(key: key) else {
+            throw ContainerizationError(.invalidArgument, message: "missing cluster \(key.rawValue)")
         }
         do {
-            return try JSONDecoder().decode(ClusterConfiguration.self, from: data)
+            return try JSONDecoder().decode(type, from: data)
         } catch {
-            throw ContainerizationError(.invalidArgument, message: "invalid cluster configuration: \(error)")
+            throw ContainerizationError(.invalidArgument, message: "invalid cluster \(key.rawValue): \(error)")
         }
+    }
+
+    static func decodeConfiguration(_ message: XPCMessage) throws -> ClusterConfiguration {
+        try decode(ClusterConfiguration.self, key: .configuration, from: message)
     }
 
     static func decodeName(_ message: XPCMessage) throws -> String {
@@ -55,7 +61,11 @@ public struct ClusterServiceHarness: Sendable {
     @Sendable
     public func create(_ message: XPCMessage) async throws -> XPCMessage {
         let configuration = try Self.decodeConfiguration(message)
-        let cluster = try await service.create(configuration: configuration)
+        let options = try Self.decode(ClusterCreateOptions.self, key: .options, from: message)
+        let progressUpdate = ProgressUpdateService(message: message)
+        let cluster = try await service.create(configuration: configuration, options: options) { description in
+            await progressUpdate?.handler([.setDescription(description)])
+        }
         let reply = message.reply()
         reply.set(key: .cluster, value: try Self.encode(cluster))
         return reply

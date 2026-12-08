@@ -56,6 +56,19 @@ struct ClusterServiceHarnessTests {
         expectInvalid { _ = try ClusterServiceHarness.decodeConfiguration(message) }
     }
 
+    @Test func decodeOptionsRoundTrips() throws {
+        let options = ClusterCreateOptions(
+            nodeImage: "example.com/node:v1.35.5", controlPlane: .init(cpus: 4), workers: [.init(memory: "4g")],
+            registryScheme: "http", maxConcurrentDownloads: 6, environment: ["NO_PROXY": "corp.example"])
+        let message = XPCMessage(route: .clusterCreate)
+        message.set(key: .options, value: try JSONEncoder().encode(options))
+        #expect(try ClusterServiceHarness.decode(ClusterCreateOptions.self, key: .options, from: message) == options)
+    }
+
+    @Test func decodeOptionsMissingKey() {
+        expectInvalid { _ = try ClusterServiceHarness.decode(ClusterCreateOptions.self, key: .options, from: XPCMessage(route: .clusterCreate)) }
+    }
+
     @Test func decodeName() throws {
         let message = XPCMessage(route: .clusterGet)
         message.set(key: .name, value: "dev")

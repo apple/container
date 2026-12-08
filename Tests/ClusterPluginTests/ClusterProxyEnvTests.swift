@@ -40,6 +40,12 @@ struct ClusterProxyEnvTests {
         #expect(env.contains("NO_PROXY=corp.example,\(cidrs),dev"))
     }
 
+    @Test func proxyValuesComeFromHostEnvironment() {
+        let env = ClusterHelper.nodeProxyEnv(hostEnvironment: ["HTTPS_PROXY": "http://proxy:3128"], controlPlaneHost: "dev")
+        #expect(env.contains("HTTPS_PROXY=http://proxy:3128"))
+        #expect(!env.contains { $0.hasPrefix("HTTP_PROXY") || $0.hasPrefix("https_proxy") })
+    }
+
     @Test func endpointHostIsInBothNoProxyEntries() {
         let env = ClusterHelper.nodeProxyEnv(hostEnvironment: [:], controlPlaneHost: "dev.test")
 

@@ -370,6 +370,7 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "SystemPackage", package: "swift-system"),
                 "ContainerAPIClient",
+                "ContainerCluster",
                 "ContainerClusterService",
                 "ContainerClusterServiceClient",
                 "ContainerLog",
@@ -424,10 +425,12 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "Containerization", package: "containerization"),
                 .product(name: "SystemPackage", package: "swift-system"),
+                "ContainerAPIClient",
                 "ContainerClusterServiceClient",
                 "ContainerPersistence",
                 "ContainerResource",
                 "ContainerXPC",
+                "TerminalProgress",
             ],
             path: "Sources/Services/ContainerClusterService/Server"
         ),
@@ -436,8 +439,10 @@ let package = Package(
             dependencies: [
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "Containerization", package: "containerization"),
+                "ContainerAPIClient",
                 "ContainerResource",
                 "ContainerXPC",
+                "TerminalProgress",
             ],
             path: "Sources/Services/ContainerClusterService/Client"
         ),

@@ -92,11 +92,13 @@ public struct ClusterCreate: AsyncParsableCommand {
         LoggingSystem.bootstrap { _ in StderrLogHandler() }
         let log = Logger(label: ClusterHelper.pluginName)
 
-        let skipCNI = ClusterHelper.skipsCNI(cni: cni)
-        if let cni, !skipCNI {
-            guard FileManager.default.fileExists(atPath: cni) else {
-                throw ContainerizationError(.invalidArgument, message: "CNI manifest not found at \(cni)")
+        // The service reads the manifest from its own working directory, so pass an absolute path.
+        var cni = cni
+        if let path = cni, !ClusterHelper.skipsCNI(cni: path) {
+            guard FileManager.default.fileExists(atPath: path) else {
+                throw ContainerizationError(.invalidArgument, message: "CNI manifest not found at \(path)")
             }
+            cni = URL(filePath: path).absoluteURL.standardizedFileURL.path(percentEncoded: false)
         }
 
         let containerSystemConfig: ContainerSystemConfig = try await ClientHealthCheck.loadContainerSystemConfig()
@@ -133,63 +135,19 @@ public struct ClusterCreate: AsyncParsableCommand {
         defer { progress.finish() }
         progress.start()
 
-        let controlPlane = try LinuxNodeProvisioner(
-            name: name,
-            clusterName: name,
-            roles: workerCount == 0 ? [StandardRoles.controlPlane, StandardRoles.worker] : [StandardRoles.controlPlane],
+        let options = ClusterCreateOptions(
             nodeImage: nodeImage,
-            cpus: resourceFlags.cpus,
-            memory: resourceFlags.memory,
+            controlPlane: .init(cpus: resourceFlags.cpus, memory: resourceFlags.memory),
+            workers: workers.flatMap { group in Array(repeating: .init(cpus: group.cpus, memory: group.memory), count: Int(group.count)) },
             registryScheme: registryFlags.scheme,
             maxConcurrentDownloads: imageFetchFlags.maxConcurrentDownloads,
-            remove: remove,
-            containerSystemConfig: containerSystemConfig,
-            fqdn: fqdn,
-            sharedImageStore: sharedImageStore
+            environment: ProcessInfo.processInfo.environment.filter { ClusterHelper.proxyEnvVars.contains($0.key) }
         )
-        // Workers are numbered across groups.
-        var workerNodes: [LinuxNodeProvisioner] = []
-        for group in workers {
-            for _ in 0..<group.count {
-                workerNodes.append(
-                    try LinuxNodeProvisioner(
-                        name: ClusterHelper.workerName(cluster: name, index: workerNodes.count + 1),
-                        clusterName: name,
-                        roles: [StandardRoles.worker],
-                        nodeImage: nodeImage,
-                        cpus: group.cpus,
-                        memory: group.memory,
-                        registryScheme: registryFlags.scheme,
-                        maxConcurrentDownloads: imageFetchFlags.maxConcurrentDownloads,
-                        remove: remove,
-                        containerSystemConfig: containerSystemConfig,
-                        fqdn: fqdn,
-                        sharedImageStore: sharedImageStore
-                    ))
-            }
-        }
+        // The cluster service provisions the nodes and tears them down if this command is interrupted.
+        _ = try await ClusterClient().create(configuration: configuration, options: options, progressUpdate: progress.handler)
 
-        let clusterBootstrapper = ClusterBootstrapper(
-            name: name,
-            kubernetesVersion: configuration.kubernetesVersion,
-            cni: cni,
-            fqdn: fqdn,
-            sharedImageStore: sharedImageStore,
-            controlPlane: controlPlane,
-            workers: workerNodes
-        )
-
-        // Record the cluster before provisioning. Fails `.exists` for a live duplicate and replaces stale records.
-        let clusterClient = ClusterClient()
-        _ = try await clusterClient.create(configuration: configuration)
-
-        do {
-            try await clusterBootstrapper.create(progress: { progress.set(description: $0) }, log: log)
-        } catch {
-            // `.exists` means a container with this name is already there; the record may belong to another live create.
-            if (error as? ContainerizationError)?.code != .exists { try? await clusterClient.delete(name: name) }
-            throw error
-        }
+        progress.set(description: "Writing kubeconfig")
+        await ClusterHelper.writeConfigAfterStart(name: name, fqdn: fqdn, log: log)
 
         progress.finish()
         print(name)

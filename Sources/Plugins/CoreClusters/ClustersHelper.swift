@@ -16,6 +16,7 @@
 
 import ArgumentParser
 import ContainerAPIClient
+import ContainerCluster
 import ContainerClusterService
 import ContainerClusterServiceClient
 import ContainerLog
@@ -72,7 +73,12 @@ extension ClustersHelper {
                 let listContainers: ClusterService.ContainerLister = {
                     try await ContainerClient().list(filters: ContainerListFilters().withPlugin(ResourcePluginValues.cluster))
                 }
-                let service = try ClusterService(root: clustersRoot, listContainers: listContainers, log: log)
+                let provision: ClusterService.Provisioner = { configuration, options, progress in
+                    let containerSystemConfig: ContainerSystemConfig = try await ClientHealthCheck.loadContainerSystemConfig()
+                    try await ClusterBootstrapper(configuration: configuration, options: options, containerSystemConfig: containerSystemConfig)
+                        .create(progress: progress, log: log)
+                }
+                let service = try ClusterService(root: clustersRoot, listContainers: listContainers, provision: provision, log: log)
                 let harness = ClusterServiceHarness(service: service, log: log)
 
                 var routes = [String: XPCServer.RouteHandler]()

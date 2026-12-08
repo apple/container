@@ -38,11 +38,13 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
     private let containerSystemConfig: ContainerSystemConfig
     private let fqdn: String?
     private let sharedImageStore: Bool
+    private let hostEnvironment: [String: String]
 
     /// - Parameters:
     ///   - name: Name of this node. The control plane is named after the cluster;
     ///     workers use `ClusterHelper.workerName(cluster:index:)`.
     ///   - clusterName: The cluster this node belongs to.
+    ///   - hostEnvironment: Where the node's proxy variables come from.
     public init(
         name: String,
         clusterName: String,
@@ -55,7 +57,8 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         remove: Bool = false,
         containerSystemConfig: ContainerSystemConfig,
         fqdn: String? = nil,
-        sharedImageStore: Bool = false
+        sharedImageStore: Bool = false,
+        hostEnvironment: [String: String] = ProcessInfo.processInfo.environment
     ) throws {
         guard !roles.isEmpty else {
             throw ContainerizationError(.invalidArgument, message: "LinuxNode roles must not be empty")
@@ -79,6 +82,7 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         self.containerSystemConfig = containerSystemConfig
         self.fqdn = fqdn
         self.sharedImageStore = sharedImageStore
+        self.hostEnvironment = hostEnvironment
     }
 
     public func provision(log: Logger) async throws {
@@ -138,7 +142,7 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
 
         let controlPlaneHost = ClusterHelper.controlPlaneEndpointHost(clusterName: clusterName, fqdn: fqdn)
         let proxyEnv = ClusterHelper.nodeProxyEnv(
-            hostEnvironment: ProcessInfo.processInfo.environment, controlPlaneHost: controlPlaneHost)
+            hostEnvironment: hostEnvironment, controlPlaneHost: controlPlaneHost)
         let updatedResource = ClusterHelper.defaultedResourceFlags(Flags.Resource(cpus: cpus, memory: memory))
         let processFlags = Flags.Process(
             cwd: nil,
