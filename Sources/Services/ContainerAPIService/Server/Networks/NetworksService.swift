@@ -44,6 +44,10 @@ public actor NetworksService {
     private let networkPlugins: [Plugin]
     private var busyNetworks = Set<String>()
 
+    /// How long `create` waits for a new network's helper to answer. A helper normally answers in milliseconds, but the
+    /// first one started on a fresh system can take several seconds.
+    private static let helperReadyTimeout: Duration = .seconds(20)
+
     private let stateLock = AsyncLock()
     private var serviceStates = [String: NetworkEntry]()
 
@@ -164,46 +168,111 @@ public actor NetworksService {
             guard await self.serviceStates[configuration.id] == nil else {
                 throw ContainerizationError(.exists, message: "network \(configuration.id) already exists")
             }
+            // A network that is persisted but isn't in the state is one that failed to start, or whose record this
+            // version couldn't read. It exists either way, and its record must not be touched.
+            if try self.store.hasMetadata(configuration.id) {
+                let path = try self.store.entityPath(configuration.id)
+                let reason = try await self.store.retrieve(configuration.id) == nil ? "its record could not be read" : "it is not running"
+                throw ContainerizationError(
+                    .exists,
+                    message: "network \(configuration.id) exists on disk at \(path) but \(reason)"
+                )
+            }
 
-            // Create and start the network.
-            try await self.registerService(configuration: configuration)
-            let client = try Self.getClient(configuration: configuration)
-
-            // Ensure the network is running
-            let networkStatus = try await client.status()
-
-            let finalConfiguration = try NetworkConfiguration(
-                name: configuration.name,
-                mode: configuration.mode,
-                ipv4Subnet: configuration.ipv4Subnet,
-                ipv6Subnet: configuration.ipv6Subnet,
-                labels: configuration.labels,
-                plugin: configuration.plugin,
-                options: configuration.options
-            )
-
-            let entry = NetworkEntry(configuration: finalConfiguration, status: networkStatus, client: client)
-            await self.setServiceState(key: finalConfiguration.id, value: entry)
-
-            // Persist the configuration data.
             do {
+                // The network isn't running and isn't persisted, so a launchd job with its label was left behind by
+                // an attempt that failed or was interrupted. Remove it first: launchd refuses to load a second job
+                // with the same label, and the helper would be started with the old job's arguments.
+                try? await self.deregisterService(configuration: configuration)
+
+                // Create and start the network.
+                try await self.registerService(configuration: configuration)
+                let client = try Self.getClient(configuration: configuration)
+
+                // Ensure the network is running. The helper is started by launchd, and one that can't create its network
+                // exits and is respawned. A request to it can then wait without ever getting a reply or an error.
+                let networkStatus: NetworkStatus
+                do {
+                    networkStatus = try await HelperReadiness.awaitReady(
+                        timeout: Self.helperReadyTimeout,
+                        request: { try await client.status() },
+                        expire: { try? await self.deregisterService(configuration: configuration) }
+                    )
+                } catch is HelperReadiness.Expired {
+                    throw ContainerizationError(
+                        .timeout,
+                        message:
+                            "the helper for network \(configuration.id) did not become ready within \(Self.helperReadyTimeout), "
+                            + "it may have exited, check `container system logs`"
+                    )
+                } catch let error as ContainerizationError where error.code == .interrupted {
+                    throw await self.helperExitedError(configuration: configuration, underlying: error)
+                }
+
+                let finalConfiguration = try NetworkConfiguration(
+                    name: configuration.name,
+                    mode: configuration.mode,
+                    ipv4Subnet: configuration.ipv4Subnet,
+                    ipv6Subnet: configuration.ipv6Subnet,
+                    labels: configuration.labels,
+                    plugin: configuration.plugin,
+                    options: configuration.options
+                )
+
+                let entry = NetworkEntry(configuration: finalConfiguration, status: networkStatus, client: client)
+                await self.setServiceState(key: finalConfiguration.id, value: entry)
+
+                // Persist the configuration data.
                 try await self.store.create(finalConfiguration)
                 return NetworkResource(configuration: finalConfiguration, status: networkStatus)
             } catch {
-                await self.removeServiceState(key: finalConfiguration.id)
-                do {
-                    try await self.deregisterService(configuration: finalConfiguration)
-                } catch {
-                    self.log.error(
-                        "failed to deregister network service after failed creation",
-                        metadata: [
-                            "id": "\(finalConfiguration.id)",
-                            "error": "\(error.localizedDescription)",
-                        ])
-                }
+                await self.cleanUpFailedCreate(configuration: configuration)
                 throw error
             }
         }
+    }
+
+    /// The error for a network helper that went away before it could report its status.
+    ///
+    /// The helper starts on its own after its service is registered. When it can't create the network it logs why and
+    /// exits, and all the caller sees is the connection to it dropping. Don't pass that on as it is: it reads as if the
+    /// connection to the API server had failed, which it hasn't.
+    private func helperExitedError(configuration: NetworkConfiguration, underlying: ContainerizationError) -> ContainerizationError {
+        log.error(
+            "network helper exited before reporting its status",
+            metadata: [
+                "id": "\(configuration.id)",
+                "error": "\(underlying)",
+            ])
+
+        let message = "the helper for network \(configuration.id) exited before it was ready, check `container system logs`"
+        return ContainerizationError(.internalError, message: message)
+    }
+
+    /// Undo whatever a failed `create` left behind. The helper starts on its own after the service is
+    /// registered, so the failure can come after the launchd job exists, for example when the helper
+    /// exits because it cannot create the network.
+    private func cleanUpFailedCreate(configuration: NetworkConfiguration) async {
+        removeServiceState(key: configuration.id)
+
+        do {
+            try await deregisterService(configuration: configuration)
+        } catch {
+            log.error(
+                "failed to deregister network service after failed creation",
+                metadata: [
+                    "id": "\(configuration.id)",
+                    "error": "\(error.localizedDescription)",
+                ])
+        }
+
+        // Registering the service created the network's directory. `create` checked that there was no record on disk
+        // before it registered anything, and nothing else writes the network's directory while it holds the lock, so
+        // anything in it, including a record that was only partly written, belongs to the attempt that failed.
+        guard let path = try? store.entityPath(configuration.id) else {
+            return
+        }
+        try? FileManager.default.removeItem(atPath: path.string)
     }
 
     /// Delete a network.
