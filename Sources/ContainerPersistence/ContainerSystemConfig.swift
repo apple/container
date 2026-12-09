@@ -75,6 +75,11 @@ public final class ContainerSystemConfig: Codable, Sendable, Initable {
         self.registry = try container.decodeIfPresent(RegistryConfig.self, forKey: .registry) ?? .init()
         self.vminit = try container.decodeIfPresent(VminitConfig.self, forKey: .vminit) ?? .init()
     }
+
+    /// Images that container runs itself, which users don't manage directly.
+    public var infraImages: [String] {
+        [vminit.image, build.image]
+    }
 }
 
 final public class BuildConfig: Codable, Sendable {
