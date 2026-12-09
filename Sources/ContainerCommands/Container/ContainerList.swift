@@ -76,12 +76,21 @@ extension Application {
                         return false
                     }
                 case .exact(let key, let value):
-                    guard container.configuration.labels[key] == value else {
+                    guard let labelValue = container.configuration.labels[key],
+                        (try? Regex<Substring>(verbatim: value).wholeMatch(in: labelValue)) != nil
+                    else {
                         return false
                     }
                 }
             }
             return true
+        }
+
+        private static func escapedRegexPattern(for value: String) -> String {
+            let metacharacters = CharacterSet(charactersIn: #"\.^$|?*+()[]{}"#)
+            return value.unicodeScalars.map { scalar in
+                metacharacters.contains(scalar) ? "\\\(scalar)" : String(scalar)
+            }.joined()
         }
 
         public func run() async throws {
@@ -91,11 +100,8 @@ extension Application {
 
             var serverLabels: [String: String] = [:]
             for filter in parsedFilters {
-                switch filter {
-                case .exact(let key, let value):
-                    serverLabels[key] = "^\(NSRegularExpression.escapedPattern(for: value))$"
-                case .presence:
-                    break
+                if case .exact(let key, let value) = filter {
+                    serverLabels[key] = "^\(Self.escapedRegexPattern(for: value))$"
                 }
             }
 
