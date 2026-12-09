@@ -90,10 +90,10 @@ public struct ClusterHelper {
         return shim
     }
 
-    /// Returns the resources directory of the installed cluster plugin.
+    /// Returns the cluster plugin's resources from either the CLI or the cluster service.
     static func pluginResourceURL(log: Logger) async throws -> URL {
         let pluginLoader = try await Utility.createPluginLoader(log: log)
-        guard let plugin = pluginLoader.findPlugin(forExecutable: CommandLine.executablePath),
+        guard let plugin = pluginLoader.findPlugin(name: pluginName, log: log),
             let resourceURL = plugin.resourceURL
         else {
             throw ContainerizationError(.internalError, message: "unable to locate cluster plugin installation or resources")

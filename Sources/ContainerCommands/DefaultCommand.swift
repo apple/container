@@ -94,7 +94,7 @@ struct DefaultCommand: AsyncLoggableCommand {
                 """
             )
         }
-        // Before execing into the plugin, restore default SIGINT/SIGTERM so the plugin can manage signals.
+        // Let the plugin handle SIGINT and SIGTERM after exec.
         Self.resetSignalsForPluginExec()
         // Exec performs execvp (with no fork).
         try plugin.exec(args: remaining)
@@ -106,5 +106,13 @@ extension DefaultCommand {
     static func resetSignalsForPluginExec() {
         signal(SIGINT, SIG_DFL)
         signal(SIGTERM, SIG_DFL)
+
+        // An exec preserves the calling thread's signal mask. Swift's executor can block
+        // these signals, so unblocking them here lets the plugin receive them.
+        var signals = sigset_t()
+        sigemptyset(&signals)
+        sigaddset(&signals, SIGINT)
+        sigaddset(&signals, SIGTERM)
+        pthread_sigmask(SIG_UNBLOCK, &signals, nil)
     }
 }
