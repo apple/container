@@ -15,9 +15,12 @@
 //===----------------------------------------------------------------------===//
 
 import ContainerCluster
+import TerminalProgress
 
 @main struct ClusterPlugin {
     static func main() async {
+        // The root CLI's handlers are discarded when it execs into this plugin.
+        ProgressBar.restoreCursorAtExit()
         await ClusterCommand.main()
     }
 }

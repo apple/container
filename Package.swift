@@ -222,7 +222,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "cluster",
-            dependencies: ["ContainerCluster"],
+            dependencies: ["ContainerCluster", "TerminalProgress"],
             path: "Sources/Plugins/Cluster",
             exclude: ["config.toml", "Resources"]
         ),
