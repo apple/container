@@ -113,6 +113,9 @@ container run --init ubuntu:latest my-app
 
 # run a container with a custom init image for boot customization
 container run --init-image local/custom-init:latest ubuntu:latest
+
+# attach a network block device holding an ext4 filesystem
+container run --mount type=nbd,source=nbd://127.0.0.1:10809,target=/data,timeout=10 ubuntu:latest
 ```
 
 ### `container build`
