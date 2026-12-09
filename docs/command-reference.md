@@ -767,6 +767,7 @@ container builder start [--cpus <cpus>] [--memory <memory>] [--dns <ip> ...] [--
 *   `--dns-domain <domain>`: Default DNS domain
 *   `--dns-option <option>`: DNS options
 *   `--dns-search <domain>`: DNS search domains
+*   `--debug`: Enable debug output, and run the builder with debug logging and with debug and profiling endpoints (pprof on port 10000, BuildKit on port 10001) that are reachable at the builder's address without authentication. A builder that is running with a different debug setting is recreated, which stops any build in progress. The `[build] debug` setting enables it too.
 
 ### `container builder status`
 
