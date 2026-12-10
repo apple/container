@@ -16,6 +16,7 @@
 
 import ContainerClusterServiceClient
 import ContainerResource
+import ContainerizationError
 import Foundation
 import Testing
 import Yams
@@ -109,6 +110,24 @@ struct ClusterResourceTableTests {
                 state: .stopped,
                 nodes: [ClusterNodeState(name: "dev", status: .stopped)]))
         #expect(stopped.tableRow[3] == "stopped")
+    }
+
+    @Test func creatingStateTextAndLifecycleGuard() throws {
+        let creating = ClusterResource(
+            configuration: try makeConfig("dev"),
+            status: ClusterStatus(state: .creating, nodes: [ClusterNodeState(name: "dev", status: .running)]))
+        #expect(creating.tableRow[3] == "creating")
+        #expect(throws: ContainerizationError.self) { try ClusterHelper.ensureNotCreating(creating) }
+        do {
+            try ClusterHelper.ensureNotCreating(creating)
+        } catch let error as ContainerizationError {
+            #expect(error.code == .invalidState)
+        }
+
+        let running = ClusterResource(
+            configuration: try makeConfig("dev"),
+            status: ClusterStatus(state: .running, nodes: [ClusterNodeState(name: "dev", status: .running)]))
+        try ClusterHelper.ensureNotCreating(running)
     }
 }
 

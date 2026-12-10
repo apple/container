@@ -48,7 +48,8 @@ public struct ClusterClient: Sendable {
     /// Records the cluster, provisions its nodes and returns it once it is ready.
     ///
     /// Throws `.exists` if a live cluster with that name is recorded or one is already being created.
-    /// Cancelling the calling task closes the connection, and the service tears down the nodes it started.
+    /// If this process exits, for example on Ctrl-C, the connection closes and the service tears down
+    /// the nodes it started. Cancelling the calling task alone does not cancel the request.
     public func create(
         configuration: ClusterConfiguration,
         options: ClusterCreateOptions,
