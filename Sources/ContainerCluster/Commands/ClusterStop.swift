@@ -45,6 +45,7 @@ public struct ClusterStop: AsyncParsableCommand {
 
         let client = ContainerClient()
         let cluster = try await ClusterClient().get(name: name)
+        try ClusterHelper.ensureNotCreating(cluster)
         let snapshots = try await client.list(
             filters: ContainerListFilters().withPlugin(ClusterHelper.pluginName))
         let running = ClusterHelper.nodesToStop(configuration: cluster.configuration, snapshots: snapshots)

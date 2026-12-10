@@ -60,6 +60,15 @@ public struct ClusterHelper {
     public static let clusterContainerPort: UInt16 = 6443
 
     /// Returns true when `cni` is the sentinel that skips installing a CNI.
+    /// Throws `.invalidState` while `cluster` is being created, before a command touches its nodes.
+    static func ensureNotCreating(_ cluster: ClusterResource) throws {
+        guard cluster.status.state != .creating else {
+            let name = cluster.configuration.name
+            throw ContainerizationError(
+                .invalidState, message: "cluster \(name) is still being created; interrupt 'container cluster create' to cancel it")
+        }
+    }
+
     static func skipsCNI(cni: String?) -> Bool {
         cni?.uppercased() == noCNIName
     }

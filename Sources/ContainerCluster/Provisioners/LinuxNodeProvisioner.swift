@@ -193,8 +193,11 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
             try await ClusterHelper.waitForNodeBooted(containerId: name, client: client, log: log)
             try await prepareNode(nodeID: name, client: client, log: log)
         } catch {
-            try? await client.stop(id: name)
-            try? await client.delete(id: name)
+            // Cancellation would fail these calls at once, so remove the container in a task that is not cancelled.
+            await Task {
+                try? await client.stop(id: name)
+                try? await client.delete(id: name)
+            }.value
             throw error
         }
     }

@@ -52,10 +52,7 @@ public struct ClusterDelete: AsyncParsableCommand {
         let workerNames = (try? await ClusterHelper.workerContainerNames(clusterName: name, client: client)) ?? []
         let hasStoredConfiguration: Bool
         do {
-            guard try await clusterClient.get(name: name).status.state != .creating else {
-                throw ContainerizationError(
-                    .invalidState, message: "cluster \(name) is still being created; interrupt 'container cluster create' to cancel it")
-            }
+            try ClusterHelper.ensureNotCreating(try await clusterClient.get(name: name))
             hasStoredConfiguration = true
         } catch let error as ContainerizationError where error.code == .notFound {
             hasStoredConfiguration = false
