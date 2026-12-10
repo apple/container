@@ -204,10 +204,14 @@ final public class VminitConfig: Codable, Sendable {
 }
 
 final public class KernelConfig: Codable, Sendable {
-    public static let defaultBinaryPath = "opt/kata/share/kata-containers/vmlinux-6.18.56-208-debug"
+    // Containerization's kernel (kernel/config-arm64), published with its
+    // releases. It enables CONFIG_INET_DIAG, which Lima's guest agent needs to
+    // find listening ports and Kata's kernel lacks (lima-vm/lima#5992).
+    // TODO: set defaultDigest from the containerization 0.61.0 release.
+    public static let defaultBinaryPath = "vmlinux-6.18.67-cz-0.61.0"
     public static let defaultURL: URL =
-        URL(string: "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-arm64.tar.zst")!
-    public static let defaultDigest = "sha256:2c5bf7cde334ad5307d482f45cceda496f91c9b6b96f5278c47f4f4eac1bbae6"
+        URL(string: "https://github.com/apple/containerization/releases/download/0.61.0/kernel-6.18.67-cz-0.61.0-arm64.tar.zst")!
+    public static let defaultDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
     private enum CodingKeys: String, CodingKey {
         case binaryPath
