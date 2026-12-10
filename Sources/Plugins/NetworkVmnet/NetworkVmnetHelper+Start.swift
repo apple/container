@@ -98,35 +98,28 @@ extension NetworkVmnetHelper {
                     variant: self.variant,
                     log: log
                 )
-                try await network.start()
-                let service = try await DefaultNetworkService(network: network, log: log)
-                let harness = NetworkHarness(service: service)
-                let xpc = XPCServer(
-                    identifier: serviceIdentifier,
-                    routes: [
-                        NetworkRoutes.status.rawValue: XPCServer.route(harness.status),
-                        NetworkRoutes.allocate.rawValue: harness.allocate,
-                        NetworkRoutes.lookup.rawValue: XPCServer.route(harness.lookup),
-                    ],
-                    log: log
-                )
+                // Subscribe before `start()`: AsyncSignalHandler drops signals no stream is waiting for.
+                let signals = AsyncSignalHandler.create(notify: [SIGTERM, SIGINT]).signals
+                let serviceIdentifier = self.serviceIdentifier
 
-                log.info("starting XPC server")
-                // launchd SIGTERMs us on `container system stop`; without catching it the process
-                // dies before `stop()` can hand the network's subnet back.
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    group.addTask { try await xpc.listen() }
-                    group.addTask {
-                        let handler = AsyncSignalHandler.create(notify: [SIGTERM, SIGINT])
-                        for await sig in handler.signals {
-                            log.info("exiting on signal", metadata: ["signal": "\(sig)"])
-                            return
-                        }
-                    }
-                    try await group.next()
-                    group.cancelAll()
+                let signal = try await NetworkLifecycle.run(network, until: signals) {
+                    let service = try await DefaultNetworkService(network: network, log: log)
+                    let harness = NetworkHarness(service: service)
+                    let xpc = XPCServer(
+                        identifier: serviceIdentifier,
+                        routes: [
+                            NetworkRoutes.status.rawValue: XPCServer.route(harness.status),
+                            NetworkRoutes.allocate.rawValue: harness.allocate,
+                            NetworkRoutes.lookup.rawValue: XPCServer.route(harness.lookup),
+                        ],
+                        log: log
+                    )
+                    log.info("starting XPC server")
+                    try await xpc.listen()
                 }
-                await network.stop()
+                if let signal {
+                    log.info("exited on signal", metadata: ["signal": "\(signal)"])
+                }
             } catch {
                 log.error(
                     "helper failed",
