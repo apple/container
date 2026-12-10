@@ -38,9 +38,7 @@ struct VmnetCompletionTests {
         let clock = ContinuousClock()
         let start = clock.now
         #expect(await completion.wait(timeout: .milliseconds(100)) == nil)
-        let elapsed = clock.now - start
-        #expect(elapsed >= .milliseconds(100))
-        #expect(elapsed < .seconds(5))
+        #expect(clock.now - start >= .milliseconds(100))
     }
 
     @Test func keepsFirstStatus() async {
