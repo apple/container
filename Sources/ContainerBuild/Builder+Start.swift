@@ -96,7 +96,7 @@ extension Builder {
             )
         }
 
-        let builderPlatform = ContainerizationOCI.Platform(arch: "arm64", os: "linux", variant: "v8")
+        let builderPlatform = ContainerizationOCI.Platform.current
 
         var targetEnvVars: [String] = []
         if let buildkitColors = ProcessInfo.processInfo.environment["BUILDKIT_COLORS"] {
@@ -179,7 +179,8 @@ extension Builder {
             }
         }
 
-        let useRosetta = containerSystemConfig.build.rosetta
+        // Rosetta exists only on Apple silicon; elsewhere the builder emulates with QEMU.
+        let useRosetta = containerSystemConfig.build.rosetta && Arch.hostArchitecture() == .arm64
         let shimArguments = Self.shimArguments(debug: debug, useRosetta: useRosetta)
         if debug {
             log.warning("builder debug is on: its pprof (port 10000) and BuildKit debug (port 10001) endpoints are reachable at the builder's address without authentication")
