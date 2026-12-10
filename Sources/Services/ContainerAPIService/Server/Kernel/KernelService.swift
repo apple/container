@@ -43,7 +43,7 @@ public actor KernelService {
 
     /// Copies a kernel binary from a local path on disk into the managed kernels directory
     /// as the default kernel for the provided platform.
-    public func installKernel(kernelFile url: URL, platform: SystemPlatform = .linuxArm, force: Bool) throws {
+    public func installKernel(kernelFile url: URL, platform: SystemPlatform = .linuxHost, force: Bool) throws {
         log.debug(
             "KernelService: enter",
             metadata: [
@@ -250,7 +250,7 @@ public actor KernelService {
         try FileManager.default.createSymbolicLink(at: defaultKernelPath, withDestinationURL: kernelPath)
     }
 
-    public func getDefaultKernel(platform: SystemPlatform = .linuxArm) async throws -> Kernel {
+    public func getDefaultKernel(platform: SystemPlatform = .linuxHost) async throws -> Kernel {
         log.debug(
             "KernelService: enter",
             metadata: [
