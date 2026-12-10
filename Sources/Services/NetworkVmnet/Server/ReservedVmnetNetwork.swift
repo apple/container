@@ -86,10 +86,7 @@ public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
 
     public nonisolated func withAdditionalData(_ handler: (XPCMessage?) throws -> Void) throws {
         try stateMutex.withLock { state in
-            guard let network = state.network else {
-                throw ContainerizationError(.invalidState, message: "network \(configuration.id) is not running")
-            }
-            try handler(try Self.serialize_network_ref(ref: network))
+            try handler(state.network.map { try Self.serialize_network_ref(ref: $0) })
         }
     }
 
@@ -110,7 +107,6 @@ public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
                 ipv6Subnet: networkInfo.ipv6Subnet
             )
             stateMutex.withLock { state in
-                state.starting = false
                 state.status = status
                 state.network = networkInfo.network
                 state.anchor = anchor
@@ -121,15 +117,16 @@ public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
         }
     }
 
-    /// Stops the anchor. Call after `start()` returns. Exiting with a live anchor strands the
-    /// subnet until reboot, and InternetSharing has only 64.
+    /// Stop the anchor, releasing the network object vmnet retains on its behalf.
+    ///
+    /// Exiting with the anchor still started strands the network's subnet: InternetSharing does not
+    /// reclaim one whose client died holding a live interface, and after 64 of them every
+    /// `vmnet_network_create` on the host fails with `VMNET_FAILURE` until reboot.
+    ///
+    /// Call after `start()` returns.
     public func stop() async {
         let anchor = stateMutex.withLock { state -> Anchor? in
-            defer {
-                state.anchor = nil
-                state.network = nil
-                state.status = nil
-            }
+            defer { state.anchor = nil }
             return state.anchor
         }
         if let anchor {
@@ -137,9 +134,13 @@ public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
         }
     }
 
-    /// Starts an interface that holds the network's bridge until `stop()`. Without it, vmnet
-    /// destroys an idle bridge and can reuse its unit for a sibling network, whose teardown then
-    /// cuts our egress (#2051). Idle networks keep their bridge, routes and NAT rules up.
+    /// Start one interface on the network and hold it until `stop()`, so the bridge ifnet and its
+    /// gateway exist for as long as the network does.
+    ///
+    /// Without it the bridge is destroyed when the last interface detaches. Its unit number can then
+    /// be reassigned to a sibling network, and that network's later teardown destroys the recycled
+    /// ifnet out from under our live attachments, which presents as a network that is up but has
+    /// silently lost all egress. Holding a reference removes the window entirely.
     private static func startAnchorInterface(network: vmnet_network_ref, id: String, log: Logger) async throws -> Anchor {
         let description = xpc_dictionary_create(nil, nil, 0)
         xpc_dictionary_set_bool(description, vmnet_allocate_mac_address_key, true)
@@ -148,10 +149,12 @@ public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
         let started = VmnetCompletion()
         guard
             // The handlers capture `queue`: vmnet doesn't retain it, and may call back after a timeout.
-            let interface = vmnet_interface_start_with_network(network, description, queue, { [queue] status, _ in
-                _ = queue
-                started.complete(status)
-            })
+            let interface = vmnet_interface_start_with_network(
+                network, description, queue,
+                { [queue] status, _ in
+                    _ = queue
+                    started.complete(status)
+                })
         else {
             throw ContainerizationError(.unsupported, message: "failed to start anchor interface for network \(id)")
         }
