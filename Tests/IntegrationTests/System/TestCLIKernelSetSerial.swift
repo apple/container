@@ -43,8 +43,9 @@ struct TestCLIKernelSetSerial {
     /// returned unchanged.
     private var expectedKernelRelease: String {
         let filename = URL(fileURLWithPath: defaultBinaryPath).lastPathComponent
-        let prefix = "vmlinux-"
-        let raw = filename.hasPrefix(prefix) ? String(filename.dropFirst(prefix.count)) : filename
+        // `vmlinux-` (arm64) or `vmlinuz-` (x86_64 bzImage).
+        let prefix = ["vmlinux-", "vmlinuz-"].first { filename.hasPrefix($0) }
+        let raw = prefix.map { String(filename.dropFirst($0.count)) } ?? filename
         let components = raw.split(separator: "-", omittingEmptySubsequences: false)
         guard
             let buildIndex = components.dropFirst().firstIndex(where: {

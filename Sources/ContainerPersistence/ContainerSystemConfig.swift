@@ -83,7 +83,11 @@ public final class ContainerSystemConfig: Codable, Sendable, Initable {
 }
 
 final public class BuildConfig: Codable, Sendable {
+    #if arch(arm64)
     public static let defaultRosetta = true
+    #else
+    public static let defaultRosetta = false
+    #endif
     public static let defaultDebug = false
     public static let defaultCPUs = 2
     public static let defaultMemory = try! MemorySize("2048MB")
@@ -209,10 +213,19 @@ final public class VminitConfig: Codable, Sendable {
 }
 
 final public class KernelConfig: Codable, Sendable {
+    // Virtualization.framework boots the uncompressed image on arm64 and only
+    // the bzImage (vmlinuz) on x86_64.
+    #if arch(x86_64)
+    public static let defaultBinaryPath = "opt/kata/share/kata-containers/vmlinuz-6.18.56-208-debug"
+    public static let defaultURL: URL =
+        URL(string: "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-amd64.tar.zst")!
+    public static let defaultDigest = "sha256:1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97"
+    #else
     public static let defaultBinaryPath = "opt/kata/share/kata-containers/vmlinux-6.18.56-208-debug"
     public static let defaultURL: URL =
         URL(string: "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-arm64.tar.zst")!
     public static let defaultDigest = "sha256:2c5bf7cde334ad5307d482f45cceda496f91c9b6b96f5278c47f4f4eac1bbae6"
+    #endif
 
     private enum CodingKeys: String, CodingKey {
         case binaryPath
