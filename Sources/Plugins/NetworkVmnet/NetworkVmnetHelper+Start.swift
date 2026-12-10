@@ -24,7 +24,6 @@ import ContainerResource
 import ContainerXPC
 import ContainerizationError
 import ContainerizationExtras
-import ContainerizationOS
 import Foundation
 import Logging
 import SystemPackage
@@ -98,11 +97,9 @@ extension NetworkVmnetHelper {
                     variant: self.variant,
                     log: log
                 )
-                // Subscribe before `start()`: AsyncSignalHandler drops signals no stream is waiting for.
-                let signals = AsyncSignalHandler.create(notify: [SIGTERM, SIGINT]).signals
                 let serviceIdentifier = self.serviceIdentifier
 
-                let signal = try await NetworkLifecycle.run(network, until: signals) {
+                let signal = try await NetworkLifecycle.run(network) {
                     let service = try await DefaultNetworkService(network: network, log: log)
                     let harness = NetworkHarness(service: service)
                     let xpc = XPCServer(

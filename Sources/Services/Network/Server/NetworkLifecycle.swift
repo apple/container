@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationOS
 import Foundation
 
 /// Runs a network for the life of a helper process.
@@ -24,24 +25,55 @@ public enum NetworkLifecycle {
         case signalsEnded
     }
 
-    /// Starts `network`, runs `serve` until it returns or a signal arrives on `signals`, then
-    /// stops the network. Once `start()` succeeds, `stop()` runs on every exit, so a failed or
-    /// signalled helper doesn't strand the network's host resources.
+    /// Starts `network`, runs `serve` until it returns or one of `signals` arrives, then stops the
+    /// network. Once `start()` succeeds, `stop()` runs on every exit, so a failed or signalled
+    /// helper doesn't strand the network's host resources. The signals get their default action back:
+    /// after a signal before stopping, so another one ends the process if stopping hangs;
+    /// otherwise after stopping.
     ///
     /// - Returns: The signal that ended the run, or `nil` if `serve` returned.
     @discardableResult
     public static func run(
         _ network: any Network,
-        until signals: AsyncStream<Int32>,
+        untilSignals signals: [Int32] = [SIGTERM, SIGINT],
         serve: @escaping @Sendable () async throws -> Void
     ) async throws -> Int32? {
+        // Subscribe before `start()`: AsyncSignalHandler drops signals no stream is waiting for.
+        let stream = AsyncSignalHandler.create(notify: signals).signals
+        return try await run(network, until: stream, resetting: signals, serve: serve)
+    }
+
+    /// `run` with the signal stream given, for tests. `resetting` lists the signals the stream
+    /// delivers, which the process otherwise ignores.
+    @discardableResult
+    static func run(
+        _ network: any Network,
+        until signals: AsyncStream<Int32>,
+        resetting resetSignals: [Int32],
+        serve: @escaping @Sendable () async throws -> Void
+    ) async throws -> Int32? {
+        func restoreSignals() {
+            for signal in resetSignals { Foundation.signal(signal, SIG_DFL) }
+        }
         // In a task of its own, so cancellation of the caller can't cut the start short.
-        try await Task { try await network.start() }.value
-        // Stopped as soon as a signal arrives: `serve` may take long to unwind.
-        var stopped = false
-        let signal: Int32?
         do {
-            signal = try await withThrowingTaskGroup(of: Outcome.self) { group in
+            try await Task { try await network.start() }.value
+        } catch {
+            restoreSignals()
+            throw error
+        }
+        // Called on every exit. After a signal the signals are reset first, so another one ends
+        // the process if stopping hangs; otherwise after stopping, so one can't cut it short.
+        var stopped = false
+        func shutDown(signalled: Bool = false) async {
+            guard !stopped else { return }
+            stopped = true
+            if signalled { restoreSignals() }
+            await stop(network)
+            if !signalled { restoreSignals() }
+        }
+        do {
+            let signal = try await withThrowingTaskGroup(of: Outcome.self) { group -> Int32? in
                 group.addTask {
                     try await serve()
                     return .served
@@ -58,11 +90,8 @@ public enum NetworkLifecycle {
                         group.cancelAll()
                         return nil
                     case .signal(let signal):
-                        // A second one ends the process if stopping hangs.
-                        Foundation.signal(signal, SIG_DFL)
                         group.cancelAll()
-                        await stop(network)
-                        stopped = true
+                        await shutDown(signalled: true)
                         return signal
                     case .signalsEnded:
                         continue
@@ -70,12 +99,12 @@ public enum NetworkLifecycle {
                 }
                 return nil
             }
+            await shutDown()
+            return signal
         } catch {
-            if !stopped { await stop(network) }
+            await shutDown()
             throw error
         }
-        if !stopped { await stop(network) }
-        return signal
     }
 
     /// Stops `network` in a task of its own, so cancellation of the caller can't cut it short.
