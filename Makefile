@@ -427,6 +427,7 @@ define RUN_INTEGRATION
 		$(if $(strip $(LOG_ROOT)),--log-root "$(strip $(LOG_ROOT))") \
 		$(if $(strip $(INTEGRATION_PROFILE_ENV)),--start-env "$(strip $(INTEGRATION_PROFILE_ENV))") \
 		-- "$(SELF_MAKE)" --no-print-directory integration-phases \
+		ENABLE_TESTING="$(ENABLE_TESTING)" \
 		INTEGRATION_SWIFT_EXTRA="$(INTEGRATION_SWIFT_EXTRA)" INTEGRATION_POST_TEST="$(INTEGRATION_POST_TEST)"
 endef
 
@@ -434,6 +435,8 @@ endef
 # scripts/with-container-services.sh, which stops any running services and starts the
 # ones under test before it, and stops them again afterwards. The coverage target sets
 # INTEGRATION_SWIFT_EXTRA and INTEGRATION_POST_TEST for itself only, so they are passed in.
+# So is ENABLE_TESTING, which the integration goals set for themselves only. Without it a
+# release build would rebuild here without -enable-testing.
 .PHONY: integration-phases
 integration-phases:
 	@CLITEST_LOG_ROOT=$(LOG_ROOT) && export CLITEST_LOG_ROOT ; \
