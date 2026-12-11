@@ -114,6 +114,41 @@ struct TestCLIClean {
         }
     }
 
+    @Test func testAutomaticInitialCleanAfterStartup() async throws {
+        try await ContainerFixture.with { f in
+            try await f.withContainer(image: WarmupImage.alpine320.rawValue) { name in
+                let rootfsBlockURL = try containerRootfsBlockURL(f, name: name)
+                let beforeWrite = try allocatedBytes(at: rootfsBlockURL)
+
+                try f.doExec(name, cmd: ["sh", "-c", "dd if=/dev/urandom of=/test-file bs=1M count=10"])
+                try f.doExec(name, cmd: ["sync"])
+                let afterWrite = try allocatedBytes(at: rootfsBlockURL)
+                try f.doExec(name, cmd: ["rm", "/test-file"])
+                // ext4 only discards blocks whose release has been committed to the journal, so make
+                // sure the removal is committed before the initial periodic clean trims.
+                try f.doExec(name, cmd: ["sync"])
+
+                let writeAllocated = afterWrite - beforeWrite
+                #expect(writeAllocated > 0)
+                let minExpectedReclaimed = Int64(Double(writeAllocated) * 0.8)
+
+                let deadline = ContinuousClock.now + .seconds(35)
+                var afterClean = try allocatedBytes(at: rootfsBlockURL)
+                while ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .seconds(2))
+                    try f.doExec(name, cmd: ["sync"])
+                    afterClean = try allocatedBytes(at: rootfsBlockURL)
+                    if afterWrite - afterClean >= minExpectedReclaimed {
+                        break
+                    }
+                }
+
+                assertCleanReclaimedSpace(beforeWrite: beforeWrite, afterWrite: afterWrite, afterClean: afterClean)
+                #expect(try f.getContainerStatus(name) == "running")
+            }
+        }
+    }
+
     @Test func testCleanWithReadOnlyRootfs() async throws {
         try await ContainerFixture.with { f in
             try await f.withContainer(image: WarmupImage.alpine320.rawValue, runArgs: ["--read-only"]) { name in
