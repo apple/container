@@ -97,21 +97,26 @@ extension NetworkVmnetHelper {
                     variant: self.variant,
                     log: log
                 )
-                try await network.start()
-                let service = try await DefaultNetworkService(network: network, log: log)
-                let harness = NetworkHarness(service: service)
-                let xpc = XPCServer(
-                    identifier: serviceIdentifier,
-                    routes: [
-                        NetworkRoutes.status.rawValue: XPCServer.route(harness.status),
-                        NetworkRoutes.allocate.rawValue: harness.allocate,
-                        NetworkRoutes.lookup.rawValue: XPCServer.route(harness.lookup),
-                    ],
-                    log: log
-                )
+                let serviceIdentifier = self.serviceIdentifier
 
-                log.info("starting XPC server")
-                try await xpc.listen()
+                let signal = try await NetworkLifecycle.run(network) {
+                    let service = try await DefaultNetworkService(network: network, log: log)
+                    let harness = NetworkHarness(service: service)
+                    let xpc = XPCServer(
+                        identifier: serviceIdentifier,
+                        routes: [
+                            NetworkRoutes.status.rawValue: XPCServer.route(harness.status),
+                            NetworkRoutes.allocate.rawValue: harness.allocate,
+                            NetworkRoutes.lookup.rawValue: XPCServer.route(harness.lookup),
+                        ],
+                        log: log
+                    )
+                    log.info("starting XPC server")
+                    try await xpc.listen()
+                }
+                if let signal {
+                    log.info("exited on signal", metadata: ["signal": "\(signal)"])
+                }
             } catch {
                 log.error(
                     "helper failed",
