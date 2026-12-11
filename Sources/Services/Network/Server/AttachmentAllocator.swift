@@ -18,6 +18,8 @@ import ContainerResource
 import ContainerizationError
 import ContainerizationExtras
 import DNSServer
+import Foundation
+import Logging
 
 actor AttachmentAllocator {
     /// The kind of name that matched a query.
@@ -47,12 +49,40 @@ actor AttachmentAllocator {
     private var subtreeAliases: [DNSName: String] = [:]
     // The aliases registered for each canonical hostname, so that they can be removed with it.
     private var aliasesByHostname: [String: [DNSMatchRule]] = [:]
+    // The MAC address of each registered hostname that was allocated with one.
+    private var macByHostname: [String: MACAddress] = [:]
+    // The latest owner to allocate each hostname; only that owner can deallocate it.
+    private var owners: [String: ObjectIdentifier] = [:]
+    // Preferred address per MAC, kept reserved while the attachment is down.
+    private var preferred: [MACAddress: UInt32] = [:]
+    private let stateURL: URL?
 
-    init(lower: UInt32, size: Int) throws {
+    /// Create an allocator for `size` addresses from `lower`, persisting MAC to IPv4 assignments in `stateURL`.
+    /// Stored addresses outside the range are dropped.
+    init(lower: UInt32, size: Int, stateURL: URL? = nil, log: Logger? = nil) throws {
         allocator = try UInt32.rotatingAllocator(
             lower: lower,
             size: UInt32(size)
         )
+        self.stateURL = stateURL
+        guard let stateURL, FileManager.default.fileExists(atPath: stateURL.path) else {
+            return
+        }
+        do {
+            let addresses = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: stateURL))
+            for (mac, address) in addresses {
+                do {
+                    let macAddress = try MACAddress(mac)
+                    let index = try IPv4Address(address).value
+                    try allocator.reserve(index)
+                    preferred[macAddress] = index
+                } catch {
+                    log?.warning("dropping preferred address", metadata: ["mac": "\(mac)", "address": "\(address)", "error": "\(error)"])
+                }
+            }
+        } catch {
+            log?.error("cannot load preferred addresses, starting empty", metadata: ["path": "\(stateURL.path)", "error": "\(error)"])
+        }
     }
 
     /// Allocate a network address for a host, and register aliases that resolve to it.
@@ -60,10 +90,21 @@ actor AttachmentAllocator {
     /// The allocation fails without changing any state if an alias is already in use by another host
     /// on this network, either as a hostname or as an alias.
     ///
-    /// - Throws: `ContainerizationError` with code `.exists` if a name is already in use.
+    /// A known `macAddress` gets its preferred address back; a hostname held with another MAC address is replaced.
+    ///
+    /// - Throws: `ContainerizationError` with code `.exists` if a name or the MAC address is already
+    ///   in use; `AllocatorError.allocatorFull` if no address is free.
     @discardableResult
-    func allocate(hostname: String, aliases: [DNSMatchRule] = []) async throws -> UInt32 {
+    func allocate(hostname: String, aliases: [DNSMatchRule] = [], macAddress: MACAddress? = nil, owner: ObjectIdentifier? = nil) async throws -> UInt32 {
         let hostname = AttachmentOptions.canonicalHostname(hostname)
+
+        if let macAddress, macByHostname[hostname] != macAddress,
+            let holder = macByHostname.first(where: { $0.value == macAddress })?.key
+        {
+            throw ContainerizationError(.exists, message: "MAC address \(macAddress) is already in use by \(holder)")
+        }
+        // The API server keeps hostnames unique among live containers, so a held one belongs to a dead incarnation.
+        let takeover = hostnames[hostname] != nil && macByHostname[hostname] != macAddress
 
         if hostnames[hostname] == nil, let owner = exactAliases[hostname], owner != hostname {
             throw ContainerizationError(.exists, message: "hostname \(hostname) is already an alias of \(owner)")
@@ -78,29 +119,36 @@ actor AttachmentAllocator {
                     throw ContainerizationError(.exists, message: "alias \(name) is already a hostname")
                 }
                 if let owner = exactAliases[name] {
-                    if owner == hostname {
+                    if owner != hostname {
+                        throw ContainerizationError(.exists, message: "alias \(name) is already an alias of \(owner)")
+                    }
+                    if !takeover {
                         continue
                     }
-                    throw ContainerizationError(.exists, message: "alias \(name) is already an alias of \(owner)")
                 }
             case .subtree(let base):
                 if let owner = subtreeAliases[base] {
-                    if owner == hostname {
+                    if owner != hostname {
+                        throw ContainerizationError(.exists, message: "alias \(rule) is already an alias of \(owner)")
+                    }
+                    if !takeover {
                         continue
                     }
-                    throw ContainerizationError(.exists, message: "alias \(rule) is already an alias of \(owner)")
                 }
             }
             newAliases.append(rule)
         }
 
-        // Client is responsible for ensuring two containers don't use same hostname, so provide existing IP if hostname exists
+        if takeover {
+            _ = try remove(hostname: hostname)
+        }
         let index: UInt32
         if let existing = hostnames[hostname] {
             index = existing
         } else {
-            index = try allocator.allocate()
+            index = try acquireIndex(macAddress: macAddress)
             hostnames[hostname] = index
+            macByHostname[hostname] = macAddress
         }
 
         for rule in newAliases {
@@ -112,17 +160,83 @@ actor AttachmentAllocator {
             }
         }
         aliasesByHostname[hostname, default: []].append(contentsOf: newAliases)
+        owners[hostname] = owner
 
         return index
     }
 
+    private func acquireIndex(macAddress: MACAddress?) throws -> UInt32 {
+        guard let macAddress else {
+            return try allocator.allocate()
+        }
+        if let index = preferred[macAddress] {
+            return index
+        }
+        let index = try allocator.allocate()
+        var updated = preferred
+        updated[macAddress] = index
+        do {
+            // Unsaved, the address would not survive a restart, so the preference is kept only once written.
+            try save(updated)
+        } catch {
+            try? allocator.release(index)
+            throw error
+        }
+        return index
+    }
+
+    /// Forget the preferred address of every MAC address neither in `macAddresses` nor attached.
+    func retain(macAddresses: Set<MACAddress>) throws {
+        let live = Set(macByHostname.values)
+        try save(preferred.filter { macAddresses.contains($0.key) || live.contains($0.key) })
+    }
+
+    /// Forget the preferred addresses of `macAddresses`; an attached one is freed when its hostname is.
+    func forget(macAddresses: Set<MACAddress>) throws {
+        try save(preferred.filter { !macAddresses.contains($0.key) })
+    }
+
+    // Writes `kept` before adopting it, and frees the dropped addresses that no hostname holds.
+    private func save(_ kept: [MACAddress: UInt32]) throws {
+        guard kept != preferred else {
+            return
+        }
+        if let stateURL {
+            try Self.write(kept, to: stateURL)
+        }
+        let live = Set(macByHostname.values)
+        for (macAddress, index) in preferred where kept[macAddress] == nil && !live.contains(macAddress) {
+            try? allocator.release(index)
+        }
+        preferred = kept
+    }
+
+    private static func write(_ preferred: [MACAddress: UInt32], to stateURL: URL) throws {
+        let addresses = Dictionary(uniqueKeysWithValues: preferred.map { ($0.key.description, IPv4Address($0.value).description) })
+        try JSONEncoder().encode(addresses).write(to: stateURL, options: .atomic)
+    }
+
     /// Free an allocated network address by hostname, along with the aliases registered for it.
+    ///
+    /// The address stays reserved if it is the preferred address of the hostname's MAC address.
+    /// Returns nil and changes nothing if the hostname is not allocated or a later `owner` holds it.
     @discardableResult
-    func deallocate(hostname: String) async throws -> UInt32? {
+    func deallocate(hostname: String, owner: ObjectIdentifier? = nil) async throws -> UInt32? {
         let hostname = AttachmentOptions.canonicalHostname(hostname)
+        guard owners[hostname] == owner else {
+            return nil
+        }
+        return try remove(hostname: hostname)
+    }
+
+    /// Drop a hostname and its aliases, freeing its address unless it is its MAC's preferred address.
+    @discardableResult
+    private func remove(hostname: String) throws -> UInt32? {
         guard let index = hostnames.removeValue(forKey: hostname) else {
             return nil
         }
+        owners.removeValue(forKey: hostname)
+        let macAddress = macByHostname.removeValue(forKey: hostname)
 
         for rule in aliasesByHostname.removeValue(forKey: hostname) ?? [] {
             switch rule {
@@ -133,6 +247,9 @@ actor AttachmentAllocator {
             }
         }
 
+        if let macAddress, preferred[macAddress] == index {
+            return index
+        }
         try allocator.release(index)
         return index
     }
