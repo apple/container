@@ -387,39 +387,39 @@ PRESERVE_KERNELS ?= false
 # Override with SCRATCH_ROOT=/your/path on the command line.
 SCRATCH_ROOT ?= $(ROOT_DIR)/.test-scratch
 
+# A copy of $(MAKE), for recipes that run the integration passes. GNU make runs any recipe
+# line that mentions $(MAKE) even under `make -n`, which would stop and start the services.
+SELF_MAKE := $(MAKE)
+
 define RUN_INTEGRATION
-	@echo Ensuring apiserver stopped before the CLI integration tests...
-	@bin/container system stop && sleep 3 && scripts/ensure-container-stopped.sh
-	@if [ -n "$(APP_ROOT)" ]; then \
-		mkdir -p $(APP_ROOT) ; \
-		if [ "$(PRESERVE_KERNELS)" = "true" ]; then \
-			echo "Clearing application data under $(APP_ROOT) (preserving kernels)..." ; \
-			find "$(APP_ROOT)" -mindepth 1 -maxdepth 1 ! -name kernels -exec rm -rf {} + ; \
-		else \
-			echo "Clearing application data under $(APP_ROOT)..." ; \
-			find "$(APP_ROOT)" -mindepth 1 -maxdepth 1 -exec rm -rf {} + ; \
-		fi ; \
-	fi
 	@echo Running the integration tests...
-	@$(INTEGRATION_PROFILE_ENV) bin/container --debug system start --timeout 60 --enable-kernel-install $(SYSTEM_START_OPTS) && \
-	{ \
-		if [ -n "$(APP_ROOT)" ]; then CONTAINER_APP_ROOT=$(APP_ROOT) && export CONTAINER_APP_ROOT ; fi ; \
-		CLITEST_LOG_ROOT=$(LOG_ROOT) && export CLITEST_LOG_ROOT ; \
-		CLITEST_SCRATCH_ROOT=$(SCRATCH_ROOT) && export CLITEST_SCRATCH_ROOT ; \
-		CONTAINER_CLI_PATH=$(ROOT_DIR)/bin/container && export CONTAINER_CLI_PATH ; \
-		echo "==> Starting warmup tests" && \
-		$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) --filter "$(WARMUP_FILTER)" && \
-		echo "==> Starting $(words $(CONCURRENT_TEST_SUITES)) test suites concurrently (width=$(PARALLEL_WIDTH))" && \
-		$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(CONCURRENT_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width $(PARALLEL_WIDTH) --filter "$(CONCURRENT_FILTER)" && \
-		echo "==> Starting $(words $(SERIAL_TEST_SUITES)) test suites serially" && \
-		$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(GLOBAL_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width 1 --filter "$(SERIAL_FILTER)" ; \
-		exit_code=$$? ; \
-		$(INTEGRATION_POST_TEST) \
-		echo Ensuring apiserver stopped after the CLI integration tests ; \
-		scripts/ensure-container-stopped.sh ; \
-		exit $${exit_code} ; \
-	}
+	@scripts/with-container-services.sh \
+		--install-root "$(ROOT_DIR)" --debug --timeout 60 \
+		$(if $(strip $(APP_ROOT)),--app-root "$(strip $(APP_ROOT))" $(if $(filter true,$(PRESERVE_KERNELS)),--clean-keep-kernels,--clean)) \
+		$(if $(strip $(LOG_ROOT)),--log-root "$(strip $(LOG_ROOT))") \
+		$(if $(strip $(INTEGRATION_PROFILE_ENV)),--start-env "$(strip $(INTEGRATION_PROFILE_ENV))") \
+		-- "$(SELF_MAKE)" --no-print-directory integration-phases \
+		INTEGRATION_SWIFT_EXTRA="$(INTEGRATION_SWIFT_EXTRA)" INTEGRATION_POST_TEST="$(INTEGRATION_POST_TEST)"
 endef
+
+# The three integration passes. `make integration` runs this under
+# scripts/with-container-services.sh, which stops any running services and starts the
+# ones under test before it, and stops them again afterwards. The coverage target sets
+# INTEGRATION_SWIFT_EXTRA and INTEGRATION_POST_TEST for itself only, so they are passed in.
+.PHONY: integration-phases
+integration-phases:
+	@CLITEST_LOG_ROOT=$(LOG_ROOT) && export CLITEST_LOG_ROOT ; \
+	CLITEST_SCRATCH_ROOT=$(SCRATCH_ROOT) && export CLITEST_SCRATCH_ROOT ; \
+	CONTAINER_CLI_PATH=$(ROOT_DIR)/bin/container && export CONTAINER_CLI_PATH ; \
+	echo "==> Starting warmup tests" && \
+	$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) --filter "$(WARMUP_FILTER)" && \
+	echo "==> Starting $(words $(CONCURRENT_TEST_SUITES)) test suites concurrently (width=$(PARALLEL_WIDTH))" && \
+	$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(CONCURRENT_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width $(PARALLEL_WIDTH) --filter "$(CONCURRENT_FILTER)" && \
+	echo "==> Starting $(words $(SERIAL_TEST_SUITES)) test suites serially" && \
+	$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(GLOBAL_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width 1 --filter "$(SERIAL_FILTER)" ; \
+	exit_code=$$? ; \
+	$(INTEGRATION_POST_TEST) \
+	exit $${exit_code}
 
 .PHONY: integration
 integration: container init-block
