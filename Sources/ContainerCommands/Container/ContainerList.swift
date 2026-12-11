@@ -26,7 +26,7 @@ extension Application {
         public static let configuration = CommandConfiguration(
             commandName: "list",
             abstract: "List running containers",
-            aliases: ["ls"])
+            aliases: ["ls", "ps"])
 
         public enum LabelFilter: Equatable, Sendable {
             case presence(key: String)
