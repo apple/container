@@ -121,26 +121,42 @@ verify: all test integration
 all: container
 all: init-block
 
-# A prebuilt cluster-shim Linux binary, as CI provides. When empty, `build`
-# builds it with `make -C cluster-shim build` if container services are
-# running, and leaves it out otherwise.
+# A prebuilt cluster-shim Linux binary, as CI provides. When empty, `container`
+# builds it with the container CLI from the install root below.
 CLUSTER_SHIM_BINARY ?=
 CLUSTER_SHIM := $(if $(strip $(CLUSTER_SHIM_BINARY)),$(CLUSTER_SHIM_BINARY),cluster-shim/bin/cluster-shim)
-CLUSTER_SHIM_MISSING := cluster-shim needs running container services; run 'container system start' or set CLUSTER_SHIM_BINARY
+# Set while installing the binaries that build cluster-shim, which does not exist yet.
+ALLOW_MISSING_CLUSTER_SHIM ?=
+
+# The install root whose container CLI and services build cluster-shim. It defaults to the
+# copy that `make container` installs under the project. For example, set it to /usr/local
+# to build with an installed copy.
+CONTAINER_INSTALL_ROOT ?= $(ROOT_DIR)
+CLUSTER_SHIM_CLI := $(CONTAINER_INSTALL_ROOT)/bin/container
+# The application data for those services. It persists between builds, so the Swift build
+# image, its volume and the kernel are reused. `make cleanclustershimdata` removes it.
+CLUSTER_SHIM_APP_ROOT ?= $(ROOT_DIR)/.shim-data
 
 .PHONY: build
 build:
 	@echo Building container binaries...
 	@$(SWIFT) --version
 	@$(SWIFT_BUILD)
-ifeq ($(strip $(CLUSTER_SHIM_BINARY)),)
-	@if container system status > /dev/null 2>&1; then \
-		echo Building cluster-shim...; \
-		"$(MAKE)" -C cluster-shim build; \
-	else \
-		echo "Warning: skipping cluster-shim, so clusters from this build cannot use --shared-image-store. $(CLUSTER_SHIM_MISSING)." >&2; \
-	fi
-endif
+
+CLUSTER_SHIM_SOURCES := $(shell find cluster-shim/Sources cluster-shim/Package.swift cluster-shim/Package.resolved cluster-shim/Dockerfile cluster-shim/Makefile -type f 2>/dev/null)
+
+# Builds cluster-shim with the container CLI under CONTAINER_INSTALL_ROOT, starting its
+# services against CLUSTER_SHIM_APP_ROOT for the build and stopping them afterwards. This
+# stops any services that are running. It needs an installed CLI, so `make container`
+# runs it after the first installation.
+cluster-shim/bin/cluster-shim: $(CLUSTER_SHIM_SOURCES)
+	@echo Building cluster-shim with $(CLUSTER_SHIM_CLI)...
+	@scripts/with-container-services.sh \
+		--install-root "$(CONTAINER_INSTALL_ROOT)" --app-root "$(CLUSTER_SHIM_APP_ROOT)" --timeout 60 \
+		-- "$(SELF_MAKE)" --no-print-directory -C cluster-shim build CONTAINER_CLI="$(CLUSTER_SHIM_CLI)"
+
+.PHONY: cluster-shim
+cluster-shim: cluster-shim/bin/cluster-shim
 
 .PHONY: build-tests
 # Shared build stage for every test target: builds the test bundle (and the
@@ -168,9 +184,21 @@ cli:
 	@install "$(BUILD_BIN_DIR)/container" "bin/container"
 
 .PHONY: container
-# Install binaries under project directory
+# Install binaries under project directory. When cluster-shim is out of date, the binaries
+# are installed first, so that their container CLI can build it, and then installed again with
+# the new shim. A prebuilt CLUSTER_SHIM_BINARY is packaged as is, without a build.
 container: build
+ifeq ($(strip $(CLUSTER_SHIM_BINARY)),)
+	@if "$(MAKE)" -q cluster-shim/bin/cluster-shim > /dev/null 2>&1 ; then \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install ; \
+	else \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= ALLOW_MISSING_CLUSTER_SHIM=true install && \
+		"$(MAKE)" cluster-shim/bin/cluster-shim && \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install ; \
+	fi
+else
 	@"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install
+endif
 
 .PHONY: release
 release: BUILD_CONFIGURATION = release
@@ -227,7 +255,7 @@ $(STAGING_DIR):
 	@install Sources/Plugins/Cluster/Resources/kindnet.yaml "$(join $(STAGING_DIR), libexec/container/plugins/cluster/resources/kindnet.yaml)"
 	@if [ -f "$(CLUSTER_SHIM)" ]; then \
 		install -m 0755 "$(CLUSTER_SHIM)" "$(join $(STAGING_DIR), libexec/container/plugins/cluster/resources/cluster-shim)"; \
-	else \
+	elif [ -z "$(ALLOW_MISSING_CLUSTER_SHIM)" ]; then \
 		echo "Warning: packaging without cluster-shim; $(CLUSTER_SHIM) does not exist." >&2; \
 	fi
 	@install "$(BUILD_BIN_DIR)/cluster-hoststore" "$(join $(STAGING_DIR), libexec/container/plugins/cluster-hoststore/bin/cluster-hoststore)"
@@ -549,6 +577,15 @@ clean: cleanclustershim cleantest cleanbuild
 cleanclustershim:
 	@echo Cleaning cluster-shim build files...
 	@"$(MAKE)" -C cluster-shim clean
+
+# Also removes the Swift build image and volume, the kernel and the other data that
+# cluster-shim builds reuse, so the next build downloads and creates them again.
+.PHONY: cleanclustershimdata
+cleanclustershimdata:
+	@echo Stopping container services...
+	@if [ -x "$(CLUSTER_SHIM_CLI)" ]; then "$(CLUSTER_SHIM_CLI)" system stop 2>/dev/null || true ; fi
+	@scripts/ensure-container-stopped.sh || true
+	@if [ -n "$(CLUSTER_SHIM_APP_ROOT)" ]; then echo "Removing $(CLUSTER_SHIM_APP_ROOT)..." ; rm -rf "$(CLUSTER_SHIM_APP_ROOT)" ; fi
 
 .PHONY: cleanbuild
 cleanbuild:
