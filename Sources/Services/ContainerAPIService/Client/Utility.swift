@@ -50,6 +50,22 @@ public struct Utility {
         return false
     }
 
+    /// Returns the infra images that an image stored under any of `names` would replace.
+    public static func infraImages(
+        replacedBy names: [String],
+        containerSystemConfig: ContainerSystemConfig
+    ) throws -> [String] {
+        try containerSystemConfig.infraImages.filter { image in
+            // The image lookup finds an image either by its name annotation, compared with
+            // the tagged reference (for example, "myinit" as "myinit:latest"), or by its
+            // stored name, compared with the reference as written and its fully qualified
+            // form. An archive that declares any of these names could replace an infra image.
+            var lookupNames = try ClientImage.storedLookupNames(for: image, containerSystemConfig: containerSystemConfig)
+            lookupNames.insert(try ClientImage.annotatedLookupName(for: image))
+            return names.contains { lookupNames.contains($0) }
+        }
+    }
+
     public static func trimDigest(digest: String) -> String {
         var hex = digest
         if let colonIndex = digest.firstIndex(of: ":") {

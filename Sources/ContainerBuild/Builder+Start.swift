@@ -28,11 +28,35 @@ import TerminalProgress
 extension Builder {
     public static let builderResourceDir = "builder"
 
+    /// The arguments for `container-builder-shim`.
+    ///
+    /// Debug turns on debug logging for the shim and BuildKit, and debug and profiling endpoints
+    /// (pprof on port 10000, BuildKit's debug address on port 10001) that are reachable at the
+    /// builder's address without authentication.
+    static func shimArguments(debug: Bool, useRosetta: Bool) -> [String] {
+        [
+            debug ? "--debug" : nil,
+            "--vsock",
+            useRosetta ? nil : "--enable-qemu",
+        ].compactMap { $0 }
+    }
+
+    /// Whether a builder was started with debug, judging by the shim arguments it was started with.
+    static func debugEnabled(inShimArguments arguments: [String]) -> Bool {
+        arguments.contains("--debug")
+    }
+
+    /// Starts the builder, or reuses a builder that is already running with the same configuration.
+    ///
+    /// - Parameter debug: Run the builder with debug logging and debug endpoints. It is also on when
+    ///   `[build] debug` is set. Like the other settings, a different value recreates a builder that
+    ///   already exists, which stops any build in progress on it.
     public static func start(
         cpus: Int64?,
         memory: String?,
         log: Logger,
         ssh: Bool = false,
+        debug: Bool = false,
         dnsNameservers: [String] = [],
         dnsDomain: String? = nil,
         dnsSearchDomains: [String] = [],
@@ -40,6 +64,7 @@ extension Builder {
         progressUpdate: @escaping ProgressUpdateHandler,
         containerSystemConfig: ContainerSystemConfig,
     ) async throws {
+        let debug = debug || containerSystemConfig.build.debug
         let dns = Utility.dnsConfiguration(
             from: .init(
                 domain: dnsDomain,
@@ -113,11 +138,13 @@ extension Builder {
             let sshWanted = ssh && ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"] != nil
             let sshChanged = sshForwarded != sshWanted
             let dnsChanged = Self.dnsConfigurationChanged(existing: existingDNS, desired: dns)
+            let debugChanged =
+                Self.debugEnabled(inShimArguments: existingContainer.configuration.initProcess.arguments) != debug
 
             switch existingContainer.status {
             case .running:
-                guard imageChanged || cpuChanged || memChanged || envChanged || dnsChanged || sshChanged else {
-                    // If image, mem, cpu, env, and DNS are the same, continue using the existing builder
+                guard imageChanged || cpuChanged || memChanged || envChanged || dnsChanged || sshChanged || debugChanged else {
+                    // If image, mem, cpu, env, DNS, SSH and debug are the same, continue using the existing builder
                     return
                 }
                 // If they changed, stop and delete the existing builder
@@ -126,7 +153,7 @@ extension Builder {
             case .stopped:
                 // If the builder is stopped and matches our requirements, start it
                 // Otherwise, delete it and create a new one
-                if imageChanged || cpuChanged || memChanged || envChanged || dnsChanged || sshChanged {
+                if imageChanged || cpuChanged || memChanged || envChanged || dnsChanged || sshChanged || debugChanged {
                     try? await client.delete(id: existingContainer.id)
                 } else {
                     do {
@@ -153,11 +180,10 @@ extension Builder {
         }
 
         let useRosetta = containerSystemConfig.build.rosetta
-        let shimArguments = [
-            "--debug",
-            "--vsock",
-            useRosetta ? nil : "--enable-qemu",
-        ].compactMap { $0 }
+        let shimArguments = Self.shimArguments(debug: debug, useRosetta: useRosetta)
+        if debug {
+            log.warning("builder debug is on: its pprof (port 10000) and BuildKit debug (port 10001) endpoints are reachable at the builder's address without authentication")
+        }
 
         guard ManagedContainer.nameValid(Builder.builderContainerId) else {
             throw ContainerizationError(.invalidArgument, message: "container ID \(Builder.builderContainerId) is not a valid container ID")
