@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerAPIClient
 import ContainerizationError
 import Virtualization
 
@@ -22,7 +23,8 @@ enum MachineCapabilities {
     /// Throws when the host can't run a VM with `isNestedVirtualizationEnabled = true`.
     /// Apple Silicon M3+ with macOS 15+ is required.
     static func requireNestedVirtualizationSupported() throws {
-        guard VZGenericPlatformConfiguration.isNestedVirtualizationSupported else {
+        // Intel Macs report support, but the guest gets no VMX.
+        guard Arch.hostArchitecture() == .arm64, VZGenericPlatformConfiguration.isNestedVirtualizationSupported else {
             throw ContainerizationError(
                 .unsupported,
                 message: "nested virtualization is not supported on this host (requires Apple Silicon M3+ and macOS 15+)"

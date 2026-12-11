@@ -25,7 +25,8 @@ PROTOC_SHA256_AARCH64 := 64a3b3b5f7dac0c8f9cf1cb85b2b1a237eb628644f6bcb0fb8f23db
 PROTOC_SHA256_X86_64 := a7be2928c0454f132c599e25b79b7ad1b57663f2337d7f7e468a1d59b98ec1b0
 BUILD_IMAGE := cluster-shim-build:$(SWIFT_VERSION)
 BUILD_VOLUME := cluster-shim-build
-ARCH ?= aarch64
+# The node VMs run the host's architecture.
+ARCH ?= $(subst arm64,aarch64,$(shell uname -m))
 SWIFT_SDK := $(ARCH)-swift-linux-musl
 SCRATCH_PATH ?= .build/linux
 DEST_DIR ?= /usr/local/
