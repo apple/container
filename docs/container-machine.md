@@ -19,7 +19,7 @@ Containers are typically modeled after an application. A container machine is mo
 - **Edit on the Mac, build inside.** Your repo lives in `$HOME` on macOS and is mounted at `/Users/<username>` inside the container machine. Use your macOS editor or IDE; compile and run inside your container machine.
 - **Use macOS-native tooling against Linux artifacts.** Profilers, screenshot tools, browsers, and GUI debuggers on your Mac all see the same files the container machine sees — there is no copy step between "I built it" and "I am inspecting it".
 - **Real Linux services for testing.** Run a database or whatever your stack needs as a system service — `systemctl start postgresql` works on images with `systemd` installed.
-- **One environment per target distro.** Create as many container machines as you have target distros — `alpine`, `ubuntu`, `debian`. Each has the same `$HOME` and the same dotfiles from your Mac. Quickly test your application in various distributions.
+- **One environment per target distro.** Create as many container machines as you have target distros — `alpine`, `ubuntu`, `debian`. Each mounts the same macOS home directory, so your repositories are available in all of them. Quickly test your application in various distributions.
 
 ## Quickstart
 
@@ -27,7 +27,7 @@ Containers are typically modeled after an application. A container machine is mo
 container machine create alpine:latest --name dev
 container machine run -n dev whoami       # your host username, not root
 container machine run -n dev pwd          # your host current directory if you're under it; otherwise the Linux user home directory
-container machine run -n dev              # interactive shell; cd into your repos in $HOME
+container machine run -n dev              # interactive shell; your repos are under /Users/<username>
 ```
 
 `container machine run` is how you get a shell or run a single command. If the container machine is stopped, `run` boots it first.
@@ -49,7 +49,9 @@ container machine run -n dev uname -a
 container machine run -n dev -- cat /proc/cpuinfo
 ```
 
-When you run `container machine run` anywhere under your macOS home directory, the Linux process runs in the equivalent directory in the container machine's home mount. Otherwise, the process runs in the your Linux user's home directory.
+When you run `container machine run` anywhere under your macOS home directory, the Linux process runs in the equivalent directory in the container machine's home mount. Otherwise, the process runs in your Linux user's home directory.
+
+The two home directories are separate. Inside the container machine, `$HOME` and `~` are the Linux home directory, `/home/<username>` by default, which persists with the container machine. Unless the home mount is `none`, your macOS home directory is mounted at its macOS path, `/Users/<username>`, so paths in host scripts resolve to the same files. Shells and tools in the container machine read their dotfiles from the Linux home directory, not from your macOS home directory.
 
 ### Set a default
 
