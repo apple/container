@@ -68,15 +68,17 @@ if [ "${CONTAINERIZATION_VERSION}" == "unspecified" ] ; then
 		echo "editable containerization directory at ${CONTAINERIZATION_PATH} does not exist"
 		exit 1
 	fi
-	echo "Creating InitImage"
-	make -C ${CONTAINERIZATION_PATH} init
-	${CONTAINERIZATION_PATH}/bin/cctl images save -o /tmp/init.tar ${IMAGE_NAME}
-
-	# Sleep because commands after stop and start are racy.
-	bin/container system stop
-    sleep 3
-	bin/container --debug system start "${START_ARGS[@]}"
-	sleep 3
-	bin/container i load -i /tmp/init.tar
-	rm /tmp/init.tar
+	# Building the init image runs `container build`, and loading it needs the services of
+	# this build, so run both under them. The services are stopped afterwards.
+	export CONTAINERIZATION_PATH IMAGE_NAME
+	scripts/with-container-services.sh --install-root "$(pwd)" --debug "${START_ARGS[@]}" -- bash -c '
+		set -e
+		# The containerization Makefile runs a bare `container`; use the one that matches the services.
+		export PATH="$(pwd)/bin:${PATH}"
+		echo "Creating InitImage"
+		make -C "${CONTAINERIZATION_PATH}" init
+		"${CONTAINERIZATION_PATH}/bin/cctl" images save -o /tmp/init.tar "${IMAGE_NAME}"
+		bin/container i load -i /tmp/init.tar
+		rm /tmp/init.tar
+	'
 fi
