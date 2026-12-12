@@ -1501,6 +1501,18 @@ struct ParserTest {
         #expect(throws: ContainerizationError.self) { try Parser.memoryInBytes("9999999999999999999999p") }
     }
 
+    @Test func shmSizeParsesBytes() throws {
+        #expect(try Parser.shmSize("64m") == 64 * 1024 * 1024)
+        #expect(try Parser.shmSize("1g") == 1024 * 1024 * 1024)
+        #expect(throws: (any Error).self) { try Parser.shmSize("x") }
+    }
+
+    @Test func shmSizeRejectsOutOfRange() {
+        #expect(throws: ContainerizationError.self) { try Parser.shmSize("99999999999999999999999p") }
+        // 16384p is exactly 2^64 bytes, one past UInt64.max.
+        #expect(throws: ContainerizationError.self) { try Parser.shmSize("16384p") }
+    }
+
     // MARK: - Parser.resources
 
     @Test func testResourcesCustomDefaults() throws {
