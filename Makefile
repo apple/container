@@ -206,7 +206,7 @@ release: all
 
 .PHONY: init-block
 init-block:
-	@echo Building initfs if containerization is in edit mode
+	@echo Building initfs if containerization is not pinned to a release
 	@scripts/install-init.sh $(SYSTEM_START_OPTS)
 
 .PHONY: install
