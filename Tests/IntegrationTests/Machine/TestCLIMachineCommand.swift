@@ -64,6 +64,20 @@ struct TestCLIMachineCommand {
         }
     }
 
+    @Test func testCopyValidation() async throws {
+        try await ContainerFixture.with { f in
+            // Rejects copying when neither argument is a container machine reference
+            let resultLocalOnly = try f.runMachine(["cp", "foo.txt", "bar.txt"])
+            #expect(resultLocalOnly.status != 0)
+            #expect(resultLocalOnly.error.contains("must be a container machine reference"))
+
+            // Rejects copying between two machines
+            let resultMachineToMachine = try f.runMachine(["cp", "mach1:/foo", "mach2:/bar"])
+            #expect(resultMachineToMachine.status != 0)
+            #expect(resultMachineToMachine.error.contains("not supported"))
+        }
+    }
+
     @Test func testCreateRejectsNonNumericUserGroup() async throws {
         try await ContainerFixture.with { f in
             let name = "\(f.testID)-machine"
