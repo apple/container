@@ -5,7 +5,7 @@ To build the `container` project, you need:
 - Mac with Apple silicon
 - macOS 26 or later
 - Xcode 26.4 or later, set as the [active developer directory](https://developer.apple.com/library/archive/technotes/tn2339/_index.html#//apple_ref/doc/uid/DTS40014588-CH1-HOW_DO_I_SELECT_THE_DEFAULT_VERSION_OF_XCODE_TO_USE_FOR_MY_COMMAND_LINE_TOOLS_)
-- A running `container` installation, to build the `cluster-shim` Linux binary in a container. Builds leave `cluster-shim` out with a warning when `container` is not running, and clusters from those builds cannot use `--shared-image-store`. To use a prebuilt binary instead, set `CLUSTER_SHIM_BINARY` to its path.
+- Network access the first time you build, to download a kernel and the images that build the `cluster-shim` Linux binary. Later builds reuse them.
 
 > [!IMPORTANT]
 > In macOS 26 or later, network creation may fail if the `container` helper applications are located under your `Documents` or `Desktop` directories. If you use `make install`, you can simply run the `container` binary in `/usr/local`. If you prefer to use the binaries that `make all` creates in your project `bin` and `libexec` directories, locate your project elsewhere, such as `~/projects/container`.
@@ -33,9 +33,19 @@ This is the quickest way to verify your toolchain after cloning. `make verify` r
 | `make integration` | Runs the CLI and integration test suites. These start the `container` services, create containers, and boot virtual machines. |
 | `make install` | Builds an installer package and installs it to `/usr/local`. |
 | `make clean` | Runs `cleanclustershim`, `cleantest`, then `cleanbuild`. |
-| `make cleanclustershim` | Removes the cluster-shim binary, build image, and build volume. |
+| `make cluster-shim` | Builds only the cluster-shim binary, using the `container` that `make all` installed. |
+| `make cleanclustershim` | Removes the cluster-shim binary and its build output. The build image and volume stay in `.shim-data`. |
+| `make cleanclustershimdata` | Stops the `container` services and removes `.shim-data`, including the build image, the build volume and the kernel. |
 | `make cleanbuild` | Removes `bin/`, `libexec/`, generated docs, and coverage output. |
 | `make cleantest` | Stops the `container` services and removes the `APP_ROOT` and `SCRATCH_ROOT` directories. |
+
+### Building cluster-shim
+
+`make all` builds the `cluster-shim` Linux binary in a container, using the `container` that it has just installed under the project directory, and then installs `cluster-shim` with the rest of the binaries. To do that, it stops any `container` services that are running, starts the ones that it installed with their data in `.shim-data`, and stops them again when the build is done. `.shim-data` persists between builds, so the Swift build image, its volume and the kernel are created once. It takes a lot of disk space, about 18 GB after the first builds on one machine. The build is skipped when the `cluster-shim` sources have not changed.
+
+- `CONTAINER_INSTALL_ROOT` selects another installation to build with, for example `/usr/local`.
+- `CLUSTER_SHIM_APP_ROOT` moves `.shim-data`.
+- `CLUSTER_SHIM_BINARY` skips the build and packages a prebuilt binary, as CI does.
 
 ### Isolating test data with `APP_ROOT`
 

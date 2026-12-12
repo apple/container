@@ -121,26 +121,42 @@ verify: all test integration
 all: container
 all: init-block
 
-# A prebuilt cluster-shim Linux binary, as CI provides. When empty, `build`
-# builds it with `make -C cluster-shim build` if container services are
-# running, and leaves it out otherwise.
+# A prebuilt cluster-shim Linux binary, as CI provides. When empty, `container`
+# builds it with the container CLI from the install root below.
 CLUSTER_SHIM_BINARY ?=
 CLUSTER_SHIM := $(if $(strip $(CLUSTER_SHIM_BINARY)),$(CLUSTER_SHIM_BINARY),cluster-shim/bin/cluster-shim)
-CLUSTER_SHIM_MISSING := cluster-shim needs running container services; run 'container system start' or set CLUSTER_SHIM_BINARY
+# Set while installing the binaries that build cluster-shim, which does not exist yet.
+ALLOW_MISSING_CLUSTER_SHIM ?=
+
+# The install root whose container CLI and services build cluster-shim. It defaults to the
+# copy that `make container` installs under the project. For example, set it to /usr/local
+# to build with an installed copy.
+CONTAINER_INSTALL_ROOT ?= $(ROOT_DIR)
+CLUSTER_SHIM_CLI := $(CONTAINER_INSTALL_ROOT)/bin/container
+# The application data for those services. It persists between builds, so the Swift build
+# image, its volume and the kernel are reused. `make cleanclustershimdata` removes it.
+CLUSTER_SHIM_APP_ROOT ?= $(ROOT_DIR)/.shim-data
 
 .PHONY: build
 build:
 	@echo Building container binaries...
 	@$(SWIFT) --version
 	@$(SWIFT_BUILD)
-ifeq ($(strip $(CLUSTER_SHIM_BINARY)),)
-	@if container system status > /dev/null 2>&1; then \
-		echo Building cluster-shim...; \
-		"$(MAKE)" -C cluster-shim build; \
-	else \
-		echo "Warning: skipping cluster-shim, so clusters from this build cannot use --shared-image-store. $(CLUSTER_SHIM_MISSING)." >&2; \
-	fi
-endif
+
+CLUSTER_SHIM_SOURCES := $(shell find cluster-shim/Sources cluster-shim/Package.swift cluster-shim/Package.resolved cluster-shim/Dockerfile cluster-shim/Makefile -type f 2>/dev/null)
+
+# Builds cluster-shim with the container CLI under CONTAINER_INSTALL_ROOT, starting its
+# services against CLUSTER_SHIM_APP_ROOT for the build and stopping them afterwards. This
+# stops any services that are running. It needs an installed CLI, so `make container`
+# runs it after the first installation.
+cluster-shim/bin/cluster-shim: $(CLUSTER_SHIM_SOURCES)
+	@echo Building cluster-shim with $(CLUSTER_SHIM_CLI)...
+	@scripts/with-container-services.sh \
+		--install-root "$(CONTAINER_INSTALL_ROOT)" --app-root "$(CLUSTER_SHIM_APP_ROOT)" --timeout 60 \
+		-- "$(SELF_MAKE)" --no-print-directory -C cluster-shim build CONTAINER_CLI="$(CLUSTER_SHIM_CLI)"
+
+.PHONY: cluster-shim
+cluster-shim: cluster-shim/bin/cluster-shim
 
 .PHONY: build-tests
 # Shared build stage for every test target: builds the test bundle (and the
@@ -168,9 +184,21 @@ cli:
 	@install "$(BUILD_BIN_DIR)/container" "bin/container"
 
 .PHONY: container
-# Install binaries under project directory
+# Install binaries under project directory. When cluster-shim is out of date, the binaries
+# are installed first, so that their container CLI can build it, and then installed again with
+# the new shim. A prebuilt CLUSTER_SHIM_BINARY is packaged as is, without a build.
 container: build
+ifeq ($(strip $(CLUSTER_SHIM_BINARY)),)
+	@if "$(MAKE)" -q cluster-shim/bin/cluster-shim > /dev/null 2>&1 ; then \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install ; \
+	else \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= ALLOW_MISSING_CLUSTER_SHIM=true install && \
+		"$(MAKE)" cluster-shim/bin/cluster-shim && \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install ; \
+	fi
+else
 	@"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install
+endif
 
 .PHONY: release
 release: BUILD_CONFIGURATION = release
@@ -227,7 +255,7 @@ $(STAGING_DIR):
 	@install Sources/Plugins/Cluster/Resources/kindnet.yaml "$(join $(STAGING_DIR), libexec/container/plugins/cluster/resources/kindnet.yaml)"
 	@if [ -f "$(CLUSTER_SHIM)" ]; then \
 		install -m 0755 "$(CLUSTER_SHIM)" "$(join $(STAGING_DIR), libexec/container/plugins/cluster/resources/cluster-shim)"; \
-	else \
+	elif [ -z "$(ALLOW_MISSING_CLUSTER_SHIM)" ]; then \
 		echo "Warning: packaging without cluster-shim; $(CLUSTER_SHIM) does not exist." >&2; \
 	fi
 	@install "$(BUILD_BIN_DIR)/cluster-hoststore" "$(join $(STAGING_DIR), libexec/container/plugins/cluster-hoststore/bin/cluster-hoststore)"
@@ -387,39 +415,42 @@ PRESERVE_KERNELS ?= false
 # Override with SCRATCH_ROOT=/your/path on the command line.
 SCRATCH_ROOT ?= $(ROOT_DIR)/.test-scratch
 
+# A copy of $(MAKE), for recipes that run the integration passes. GNU make runs any recipe
+# line that mentions $(MAKE) even under `make -n`, which would stop and start the services.
+SELF_MAKE := $(MAKE)
+
 define RUN_INTEGRATION
-	@echo Ensuring apiserver stopped before the CLI integration tests...
-	@bin/container system stop && sleep 3 && scripts/ensure-container-stopped.sh
-	@if [ -n "$(APP_ROOT)" ]; then \
-		mkdir -p $(APP_ROOT) ; \
-		if [ "$(PRESERVE_KERNELS)" = "true" ]; then \
-			echo "Clearing application data under $(APP_ROOT) (preserving kernels)..." ; \
-			find "$(APP_ROOT)" -mindepth 1 -maxdepth 1 ! -name kernels -exec rm -rf {} + ; \
-		else \
-			echo "Clearing application data under $(APP_ROOT)..." ; \
-			find "$(APP_ROOT)" -mindepth 1 -maxdepth 1 -exec rm -rf {} + ; \
-		fi ; \
-	fi
 	@echo Running the integration tests...
-	@$(INTEGRATION_PROFILE_ENV) bin/container --debug system start --timeout 60 --enable-kernel-install $(SYSTEM_START_OPTS) && \
-	{ \
-		if [ -n "$(APP_ROOT)" ]; then CONTAINER_APP_ROOT=$(APP_ROOT) && export CONTAINER_APP_ROOT ; fi ; \
-		CLITEST_LOG_ROOT=$(LOG_ROOT) && export CLITEST_LOG_ROOT ; \
-		CLITEST_SCRATCH_ROOT=$(SCRATCH_ROOT) && export CLITEST_SCRATCH_ROOT ; \
-		CONTAINER_CLI_PATH=$(ROOT_DIR)/bin/container && export CONTAINER_CLI_PATH ; \
-		echo "==> Starting warmup tests" && \
-		$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) --filter "$(WARMUP_FILTER)" && \
-		echo "==> Starting $(words $(CONCURRENT_TEST_SUITES)) test suites concurrently (width=$(PARALLEL_WIDTH))" && \
-		$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(CONCURRENT_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width $(PARALLEL_WIDTH) --filter "$(CONCURRENT_FILTER)" && \
-		echo "==> Starting $(words $(SERIAL_TEST_SUITES)) test suites serially" && \
-		$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(GLOBAL_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width 1 --filter "$(SERIAL_FILTER)" ; \
-		exit_code=$$? ; \
-		$(INTEGRATION_POST_TEST) \
-		echo Ensuring apiserver stopped after the CLI integration tests ; \
-		scripts/ensure-container-stopped.sh ; \
-		exit $${exit_code} ; \
-	}
+	@scripts/with-container-services.sh \
+		--install-root "$(ROOT_DIR)" --debug --timeout 60 \
+		$(if $(strip $(APP_ROOT)),--app-root "$(strip $(APP_ROOT))" $(if $(filter true,$(PRESERVE_KERNELS)),--clean-keep-kernels,--clean)) \
+		$(if $(strip $(LOG_ROOT)),--log-root "$(strip $(LOG_ROOT))") \
+		$(if $(strip $(INTEGRATION_PROFILE_ENV)),--start-env "$(strip $(INTEGRATION_PROFILE_ENV))") \
+		-- "$(SELF_MAKE)" --no-print-directory integration-phases \
+		ENABLE_TESTING="$(ENABLE_TESTING)" \
+		INTEGRATION_SWIFT_EXTRA="$(INTEGRATION_SWIFT_EXTRA)" INTEGRATION_POST_TEST="$(INTEGRATION_POST_TEST)"
 endef
+
+# The three integration passes. `make integration` runs this under
+# scripts/with-container-services.sh, which stops any running services and starts the
+# ones under test before it, and stops them again afterwards. The coverage target sets
+# INTEGRATION_SWIFT_EXTRA and INTEGRATION_POST_TEST for itself only, so they are passed in.
+# So is ENABLE_TESTING, which the integration goals set for themselves only. Without it a
+# release build would rebuild here without -enable-testing.
+.PHONY: integration-phases
+integration-phases:
+	@CLITEST_LOG_ROOT=$(LOG_ROOT) && export CLITEST_LOG_ROOT ; \
+	CLITEST_SCRATCH_ROOT=$(SCRATCH_ROOT) && export CLITEST_SCRATCH_ROOT ; \
+	CONTAINER_CLI_PATH=$(ROOT_DIR)/bin/container && export CONTAINER_CLI_PATH ; \
+	echo "==> Starting warmup tests" && \
+	$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) --filter "$(WARMUP_FILTER)" && \
+	echo "==> Starting $(words $(CONCURRENT_TEST_SUITES)) test suites concurrently (width=$(PARALLEL_WIDTH))" && \
+	$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(CONCURRENT_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width $(PARALLEL_WIDTH) --filter "$(CONCURRENT_FILTER)" && \
+	echo "==> Starting $(words $(SERIAL_TEST_SUITES)) test suites serially" && \
+	$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(GLOBAL_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width 1 --filter "$(SERIAL_FILTER)" ; \
+	exit_code=$$? ; \
+	$(INTEGRATION_POST_TEST) \
+	exit $${exit_code}
 
 .PHONY: integration
 integration: container init-block
@@ -549,6 +580,15 @@ clean: cleanclustershim cleantest cleanbuild
 cleanclustershim:
 	@echo Cleaning cluster-shim build files...
 	@"$(MAKE)" -C cluster-shim clean
+
+# Also removes the Swift build image and volume, the kernel and the other data that
+# cluster-shim builds reuse, so the next build downloads and creates them again.
+.PHONY: cleanclustershimdata
+cleanclustershimdata:
+	@echo Stopping container services...
+	@if [ -x "$(CLUSTER_SHIM_CLI)" ]; then "$(CLUSTER_SHIM_CLI)" system stop 2>/dev/null || true ; fi
+	@scripts/ensure-container-stopped.sh || true
+	@if [ -n "$(CLUSTER_SHIM_APP_ROOT)" ]; then echo "Removing $(CLUSTER_SHIM_APP_ROOT)..." ; rm -rf "$(CLUSTER_SHIM_APP_ROOT)" ; fi
 
 .PHONY: cleanbuild
 cleanbuild:
