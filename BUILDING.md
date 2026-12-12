@@ -47,6 +47,8 @@ This is the quickest way to verify your toolchain after cloning. `make verify` r
 - `CLUSTER_SHIM_APP_ROOT` moves `.shim-data`.
 - `CLUSTER_SHIM_BINARY` skips the build and packages a prebuilt binary, as CI does.
 
+If `cluster-shim` can't be built, `make install` still packages the rest of `container` and prints a warning. That build can't run `container cluster create --shared-image-store`. This is the case for a build in a sandbox that can't start the `container` services, such as a package manager's. Building `cluster-shim` takes the steps above on a machine that can run them.
+
 ### Isolating test data with `APP_ROOT`
 
 By default, the test targets use `.test-data` in your project directory, so they do not disturb the images, containers, and volumes you use day to day, which live in `~/Library/Application Support/com.apple.container`.
