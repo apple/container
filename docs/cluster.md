@@ -139,6 +139,9 @@ kubectl config use-context staging
 
 A cluster created with `--shared-image-store` can pull the images in your local image store. Build or pull an image with `container`, and reference it by name in a pod spec:
 
+> [!NOTE]
+> `--shared-image-store` needs the `cluster-shim` binary, which lives in `libexec/container/plugins/cluster/resources/` of your installation. The signed installer package includes it, and so does a build from source with `make all` or `make install`. Some builds leave it out, for example a package manager that builds `container` in a sandbox, where the `container` services that build `cluster-shim` can't run. On those builds, `container cluster create --shared-image-store` fails with `--shared-image-store needs cluster-shim, and this build of container has none`. Install the signed package, or build from source following [BUILDING.md](../BUILDING.md#building-cluster-shim). Clusters created without `--shared-image-store` don't need `cluster-shim`.
+
 ```bash
 container cluster create --shared-image-store
 container build -t my-app:dev .
