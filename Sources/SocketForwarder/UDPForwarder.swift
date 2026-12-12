@@ -144,7 +144,8 @@ private final class UDPProxyFrontend: ChannelInboundHandler {
                     frontendChannel: context.channel,
                     log: log
                 )
-                let proxyAddress = try SocketAddress(ipAddress: "0.0.0.0", port: 0)
+                // Bind the backend in the server's address family so it can reach an IPv6 server address.
+                let proxyAddress = try SocketAddress(ipAddress: self.serverAddress.protocol == .inet6 ? "::" : "0.0.0.0", port: 0)
                 let loopBoundProxy = NIOLoopBound(proxy, eventLoop: context.eventLoop)
                 let proxyToServerFuture = DatagramBootstrap(group: context.eventLoop)
                     .channelInitializer { [log] channel in
