@@ -611,10 +611,6 @@ extension Date {
 
 extension String {
     var cleanPathComponent: String {
-        let trimmed = self.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if let clean = trimmed.removingPercentEncoding {
-            return clean
-        }
-        return trimmed
+        self.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 }
