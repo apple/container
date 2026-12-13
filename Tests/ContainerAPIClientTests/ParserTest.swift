@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerResource
 import Containerization
 import ContainerizationError
 import ContainerizationExtras
@@ -106,6 +107,15 @@ struct ParserTest {
         #expect(result[0].hostPort == UInt16(8080))
         #expect(result[0].containerPort == UInt16(8000))
         #expect(result[0].proto == .tcp)
+        #expect(result[0].count == 1)
+    }
+
+    @Test
+    func testPublishPortOne() throws {
+        let result = try Parser.publishPorts(["127.0.0.1:1:1/tcp"])
+        #expect(result.count == 1)
+        #expect(result[0].hostPort == UInt16(1))
+        #expect(result[0].containerPort == UInt16(1))
         #expect(result[0].count == 1)
     }
 
@@ -1465,6 +1475,30 @@ struct ParserTest {
         #expect(masked == LinuxContainer.defaultMaskedPaths() + ["/shared"])
         #expect(readonly == LinuxContainer.defaultReadonlyPaths() + ["/shared"])
         #expect(masked != readonly)
+    }
+
+    @Test func cpusReturnsTheValidatedCount() throws {
+        #expect(try Parser.cpus(1) == 1)
+        #expect(throws: ContainerizationError.self) { try Parser.cpus(0) }
+    }
+
+    @Test func memoryInBytesParsesAndValidates() throws {
+        #expect(try Parser.memoryInBytes("1g") == 1024 * 1024 * 1024)
+        #expect(throws: (any Error).self) { try Parser.memoryInBytes("x") }
+        #expect(throws: ContainerizationError.self) { try Parser.memoryInBytes("1m") }
+    }
+
+    @Test func resourcesValidateExplicitValues() {
+        #expect(throws: ContainerizationError.self) {
+            try Parser.resources(cpus: 0, memory: nil, defaultCPUs: 2, defaultMemory: MemorySize("2g"))
+        }
+        #expect(throws: ContainerizationError.self) {
+            try Parser.resources(cpus: nil, memory: "1m", defaultCPUs: 2, defaultMemory: MemorySize("2g"))
+        }
+    }
+
+    @Test func memoryInBytesRejectsOutOfRange() {
+        #expect(throws: ContainerizationError.self) { try Parser.memoryInBytes("9999999999999999999999p") }
     }
 
     // MARK: - Parser.resources

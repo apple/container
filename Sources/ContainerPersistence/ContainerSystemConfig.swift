@@ -75,10 +75,16 @@ public final class ContainerSystemConfig: Codable, Sendable, Initable {
         self.registry = try container.decodeIfPresent(RegistryConfig.self, forKey: .registry) ?? .init()
         self.vminit = try container.decodeIfPresent(VminitConfig.self, forKey: .vminit) ?? .init()
     }
+
+    /// Images that container runs itself, which users don't manage directly.
+    public var infraImages: [String] {
+        [vminit.image, build.image]
+    }
 }
 
 final public class BuildConfig: Codable, Sendable {
     public static let defaultRosetta = true
+    public static let defaultDebug = false
     public static let defaultCPUs = 2
     public static let defaultMemory = try! MemorySize("2048MB")
     public static var defaultImage: String {
@@ -90,17 +96,20 @@ final public class BuildConfig: Codable, Sendable {
     public let cpus: Int
     public let memory: MemorySize
     public let image: String
+    public let debug: Bool
 
     public init(
         rosetta: Bool = defaultRosetta,
         cpus: Int = defaultCPUs,
         memory: MemorySize = defaultMemory,
-        image: String = defaultImage
+        image: String = defaultImage,
+        debug: Bool = defaultDebug
     ) {
         self.rosetta = rosetta
         self.cpus = cpus
         self.memory = memory
         self.image = image
+        self.debug = debug
     }
 
     public init(from decoder: any Decoder) throws {
@@ -109,6 +118,7 @@ final public class BuildConfig: Codable, Sendable {
         self.cpus = try container.decodeIfPresent(Int.self, forKey: .cpus) ?? Self.defaultCPUs
         self.memory = try container.decodeIfPresent(MemorySize.self, forKey: .memory) ?? Self.defaultMemory
         self.image = try container.decodeIfPresent(String.self, forKey: .image) ?? Self.defaultImage
+        self.debug = try container.decodeIfPresent(Bool.self, forKey: .debug) ?? Self.defaultDebug
     }
 }
 

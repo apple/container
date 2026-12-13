@@ -16,10 +16,19 @@
 
 import ContainerResource
 import ContainerizationArchive
+import ContainerizationError
 import ContainerizationOCI
 import Foundation
+import SystemPackage
 
 enum OCIImageArchive {
+    /// The annotations that name an image in an archive's top-level index.
+    static let nameAnnotationKeys = [
+        AnnotationKeys.openContainersImageName,
+        AnnotationKeys.containerdImageName,
+        AnnotationKeys.containerizationImageName,
+    ]
+
     static func create(
         from rootfsArchive: URL,
         in temporaryDirectory: URL,
@@ -67,11 +76,7 @@ enum OCIImageArchive {
         let manifest = Manifest(config: configDescriptor, layers: [layerDescriptor])
         result = try contentWriter.create(from: manifest)
         var manifestDescriptor = Descriptor(mediaType: MediaTypes.imageManifest, digest: result.digest.digestString, size: result.size)
-        manifestDescriptor.annotations = [
-            "org.opencontainers.image.ref.name": reference,
-            "io.containerd.image.name": reference,
-            "com.apple.containerization.image.name": reference,
-        ]
+        manifestDescriptor.annotations = Dictionary(uniqueKeysWithValues: nameAnnotationKeys.map { ($0, reference) })
         manifestDescriptor.platform = platform
 
         let encoder = JSONEncoder()
@@ -86,5 +91,74 @@ enum OCIImageArchive {
         try archiveWriter.archiveDirectory(layoutDirectory)
         try archiveWriter.finishEncoding()
         return imageArchive
+    }
+}
+
+extension OCIImageArchive {
+    /// Returns every image name declared in the archive's top-level index.
+    static func imageNames(in archive: URL) throws -> [String] {
+        try indexes(in: archive)
+            .flatMap { $0.manifests }
+            .flatMap { descriptor in nameAnnotationKeys.compactMap { descriptor.annotations?[$0] } }
+    }
+
+    /// Returns every top-level `index.json` in the archive, without extracting it.
+    ///
+    /// Extraction keeps the last entry for a duplicated path, so a caller that only
+    /// looked at the first `index.json` could see a different index than the one that
+    /// gets loaded. This returns all of them. Linked entries are rejected; the loader
+    /// doesn't read a linked `index.json` either.
+    static func indexes(in archive: URL) throws -> [ContainerizationOCI.Index] {
+        let reader = try ArchiveReader(file: archive)
+        var indexes: [ContainerizationOCI.Index] = []
+        for (entry, dataReader) in reader.makeStreamingIterator() {
+            guard let path = entry.path, let name = topLevelName(path) else {
+                continue
+            }
+            guard name == "index.json" else {
+                if name.compare("index.json", options: .caseInsensitive) == .orderedSame {
+                    throw ContainerizationError(.invalidArgument, message: "archive contains \(name), a case variant of index.json")
+                }
+                continue
+            }
+            guard entry.fileType == .regular, entry.hardlink == nil, entry.symlinkTarget == nil else {
+                throw ContainerizationError(.invalidArgument, message: "archive index.json must be a regular file")
+            }
+            let data = try readAll(dataReader)
+            indexes.append(try JSONDecoder().decode(ContainerizationOCI.Index.self, from: data))
+        }
+        try reader.throwIfStreamFailed()
+        return indexes
+    }
+
+    /// Returns the entry's name if it sits at the top level of the archive.
+    private static func topLevelName(_ path: String) -> String? {
+        let components = FilePath(path).components.filter { $0.kind != .currentDirectory }
+        guard components.count == 1 else {
+            return nil
+        }
+        return components.first?.string
+    }
+
+    private static func readAll(_ reader: ArchiveEntryReader) throws -> Data {
+        // The loader refuses a larger index.json (LocalOCILayoutClient.readControlFile).
+        let limit = LocalContent.maxDecodedSize
+        var data = Data()
+        let bufferSize = 64 * 1024
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+        defer { buffer.deallocate() }
+        while true {
+            let count = reader.read(buffer, maxLength: bufferSize)
+            if count == 0 {
+                return data
+            }
+            guard count > 0 else {
+                throw ContainerizationError(.invalidArgument, message: "failed to read archive index.json")
+            }
+            data.append(buffer, count: count)
+            guard data.count <= limit else {
+                throw ContainerizationError(.invalidArgument, message: "archive index.json exceeds \(limit) bytes")
+            }
+        }
     }
 }

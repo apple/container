@@ -245,6 +245,18 @@ extension ClientImage {
         }
     }
 
+    /// The name annotation that `get(reference:)` matches a stored image against.
+    static func annotatedLookupName(for reference: String) throws -> String {
+        let r = try Reference.parse(reference)
+        r.normalize()
+        return r.description
+    }
+
+    /// The store keys that `get(reference:)` matches a stored image against.
+    static func storedLookupNames(for reference: String, containerSystemConfig: ContainerSystemConfig) throws -> Set<String> {
+        [reference, try normalizeReference(reference, containerSystemConfig: containerSystemConfig)]
+    }
+
     public static func pull(
         reference: String,
         platform: Platform? = nil,

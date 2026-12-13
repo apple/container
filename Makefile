@@ -18,7 +18,18 @@ WARNINGS_AS_ERRORS ?= true
 # Extra swift build flags, appended last so callers can add to (rather than
 # replace) the configuration above.
 SWIFT_CONFIGURATION_EXTRA ?=
-SWIFT_CONFIGURATION := $(if $(filter-out false,$(WARNINGS_AS_ERRORS)),-Xswiftc -warnings-as-errors) -Xswiftc -enable-testing $(SWIFT_CONFIGURATION_EXTRA)
+# Testability lets the unit tests `@testable import` internal symbols. SwiftPM
+# already enables it for debug builds. In a release build it keeps every internal
+# symbol exported and out of reach of dead-stripping, which makes the shipped
+# binaries larger, so release builds leave it off unless a goal needs it (the
+# test goals below turn it back on). Set ENABLE_TESTING=true or false to force it.
+ENABLE_TESTING ?= $(if $(filter release,$(BUILD_CONFIGURATION)),false,true)
+SWIFT_TESTING_FLAGS = $(if $(filter true,$(ENABLE_TESTING)),-Xswiftc -enable-testing)
+# Recursively expanded so the release goal's BUILD_CONFIGURATION and the test
+# goals' ENABLE_TESTING, both target-specific, take effect.
+SWIFT_CONFIGURATION = $(if $(filter-out false,$(WARNINGS_AS_ERRORS)),-Xswiftc -warnings-as-errors) $(SWIFT_TESTING_FLAGS) $(SWIFT_CONFIGURATION_EXTRA)
+# Goals that build or run tests need testability in every configuration.
+build-tests test integration integration-only coverage coverage-all coverage-unit coverage-integration: ENABLE_TESTING = true
 # Code-coverage instrumentation, layered onto the shared build stages. Empty for
 # ordinary builds; the coverage-* targets opt in via a target-specific value so
 # only those goals compile instrumented binaries.
@@ -38,6 +49,39 @@ PKG_PATH := bin/$(BUILD_CONFIGURATION)/container-installer-unsigned.pkg
 DSYM_DIR := bin/$(BUILD_CONFIGURATION)/bundle/container-dSYM
 DSYM_PATH := bin/$(BUILD_CONFIGURATION)/bundle/container-dSYM.zip
 CODESIGN_OPTS ?= --force --sign - --timestamp=none
+
+# Strip the staged copies of the executables, never the build products, so the
+# .dSYM bundles that `dsym` collects still match the stripped binaries (strip
+# keeps the UUID). Releases strip by default; debug installs keep their symbols
+# so lldb and backtraces stay useful during development. `-x` removes local
+# symbols only. Plain `strip` (STRIP_OPTS=) shrinks the binaries further but
+# also drops global symbols that dynamic linking does not need.
+STRIP_BINARIES ?= $(if $(filter release,$(BUILD_CONFIGURATION)),true,false)
+STRIP_OPTS ?= -x
+# Executables the installer ships, relative to the staging directory.
+STAGED_EXECUTABLES := \
+	bin/container \
+	bin/container-apiserver \
+	libexec/container/plugins/container-runtime-linux/bin/container-runtime-linux \
+	libexec/container/plugins/container-network-vmnet/bin/container-network-vmnet \
+	libexec/container/plugins/container-core-images/bin/container-core-images \
+	libexec/container/plugins/machine-apiserver/bin/machine-apiserver \
+	libexec/container/plugins/cluster/bin/cluster \
+	libexec/container/plugins/build/bin/build \
+	libexec/container/plugins/builder/bin/builder
+# The build products those executables are installed from, by product name.
+# Keep in sync with the install steps in $(STAGING_DIR): `dsym` archives a dSYM
+# for each one.
+DSYM_PRODUCTS := \
+	container \
+	container-apiserver \
+	container-runtime-linux \
+	container-network-vmnet \
+	container-core-images \
+	machine-apiserver \
+	cluster \
+	container-build \
+	container-builder
 
 # Default isolated application data root under the project directory so test runs do not touch your
 # own installation. Override with APP_ROOT=/your/path, or APP_ROOT= (empty) to run against
@@ -77,11 +121,42 @@ verify: all test integration
 all: container
 all: init-block
 
+# A prebuilt cluster-shim Linux binary, as CI provides. When empty, `container`
+# builds it with the container CLI from the install root below.
+CLUSTER_SHIM_BINARY ?=
+CLUSTER_SHIM := $(if $(strip $(CLUSTER_SHIM_BINARY)),$(CLUSTER_SHIM_BINARY),cluster-shim/bin/cluster-shim)
+# Set while installing the binaries that build cluster-shim, which does not exist yet.
+ALLOW_MISSING_CLUSTER_SHIM ?=
+
+# The install root whose container CLI and services build cluster-shim. It defaults to the
+# copy that `make container` installs under the project. For example, set it to /usr/local
+# to build with an installed copy.
+CONTAINER_INSTALL_ROOT ?= $(ROOT_DIR)
+CLUSTER_SHIM_CLI := $(CONTAINER_INSTALL_ROOT)/bin/container
+# The application data for those services. It persists between builds, so the Swift build
+# image, its volume and the kernel are reused. `make cleanclustershimdata` removes it.
+CLUSTER_SHIM_APP_ROOT ?= $(ROOT_DIR)/.shim-data
+
 .PHONY: build
 build:
 	@echo Building container binaries...
 	@$(SWIFT) --version
 	@$(SWIFT_BUILD)
+
+CLUSTER_SHIM_SOURCES := $(shell find cluster-shim/Sources cluster-shim/Package.swift cluster-shim/Package.resolved cluster-shim/Dockerfile cluster-shim/Makefile -type f 2>/dev/null)
+
+# Builds cluster-shim with the container CLI under CONTAINER_INSTALL_ROOT, starting its
+# services against CLUSTER_SHIM_APP_ROOT for the build and stopping them afterwards. This
+# stops any services that are running. It needs an installed CLI, so `make container`
+# runs it after the first installation.
+cluster-shim/bin/cluster-shim: $(CLUSTER_SHIM_SOURCES)
+	@echo Building cluster-shim with $(CLUSTER_SHIM_CLI)...
+	@scripts/with-container-services.sh \
+		--install-root "$(CONTAINER_INSTALL_ROOT)" --app-root "$(CLUSTER_SHIM_APP_ROOT)" --timeout 60 \
+		-- "$(SELF_MAKE)" --no-print-directory -C cluster-shim build CONTAINER_CLI="$(CLUSTER_SHIM_CLI)"
+
+.PHONY: cluster-shim
+cluster-shim: cluster-shim/bin/cluster-shim
 
 .PHONY: build-tests
 # Shared build stage for every test target: builds the test bundle (and the
@@ -109,9 +184,21 @@ cli:
 	@install "$(BUILD_BIN_DIR)/container" "bin/container"
 
 .PHONY: container
-# Install binaries under project directory
+# Install binaries under project directory. When cluster-shim is out of date, the binaries
+# are installed first, so that their container CLI can build it, and then installed again with
+# the new shim. A prebuilt CLUSTER_SHIM_BINARY is packaged as is, without a build.
 container: build
+ifeq ($(strip $(CLUSTER_SHIM_BINARY)),)
+	@if "$(MAKE)" -q cluster-shim/bin/cluster-shim > /dev/null 2>&1 ; then \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install ; \
+	else \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= ALLOW_MISSING_CLUSTER_SHIM=true install && \
+		"$(MAKE)" cluster-shim/bin/cluster-shim && \
+		"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install ; \
+	fi
+else
 	@"$(MAKE)" BUILD_CONFIGURATION=$(BUILD_CONFIGURATION) DEST_DIR="$(ROOT_DIR)/" SUDO= install
+endif
 
 .PHONY: release
 release: BUILD_CONFIGURATION = release
@@ -141,10 +228,12 @@ $(STAGING_DIR):
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/container-runtime-linux/bin)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/container-network-vmnet/bin)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/container-core-images/bin)"
+	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/container-core-clusters/bin)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/machine-apiserver/bin)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/machine-apiserver/resources)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/cluster/bin)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/cluster/resources)"
+	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/cluster-hoststore/bin)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/build/bin)"
 	@mkdir -p "$(join $(STAGING_DIR), libexec/container/plugins/builder/bin)"
 
@@ -155,13 +244,22 @@ $(STAGING_DIR):
 	@install "$(BUILD_BIN_DIR)/container-network-vmnet" "$(join $(STAGING_DIR), libexec/container/plugins/container-network-vmnet/bin/container-network-vmnet)"
 	@install Sources/Plugins/NetworkVmnet/config.toml "$(join $(STAGING_DIR), libexec/container/plugins/container-network-vmnet/config.toml)"
 	@install "$(BUILD_BIN_DIR)/container-core-images" "$(join $(STAGING_DIR), libexec/container/plugins/container-core-images/bin/container-core-images)"
+	@install "$(BUILD_BIN_DIR)/container-core-clusters" "$(join $(STAGING_DIR), libexec/container/plugins/container-core-clusters/bin/container-core-clusters)"
 	@install Sources/Plugins/CoreImages/config.toml "$(join $(STAGING_DIR), libexec/container/plugins/container-core-images/config.toml)"
+	@install Sources/Plugins/CoreClusters/config.toml "$(join $(STAGING_DIR), libexec/container/plugins/container-core-clusters/config.toml)"
 	@install "$(BUILD_BIN_DIR)/machine-apiserver" "$(join $(STAGING_DIR), libexec/container/plugins/machine-apiserver/bin/machine-apiserver)"
 	@install Sources/Plugins/MachineAPIServer/config.toml "$(join $(STAGING_DIR), libexec/container/plugins/machine-apiserver/config.toml)"
 	@install Sources/Plugins/MachineAPIServer/Resources/init "$(join $(STAGING_DIR), libexec/container/plugins/machine-apiserver/resources/init)"
 	@install "$(BUILD_BIN_DIR)/cluster" "$(join $(STAGING_DIR), libexec/container/plugins/cluster/bin/cluster)"
 	@install Sources/Plugins/Cluster/config.toml "$(join $(STAGING_DIR), libexec/container/plugins/cluster/config.toml)"
 	@install Sources/Plugins/Cluster/Resources/kindnet.yaml "$(join $(STAGING_DIR), libexec/container/plugins/cluster/resources/kindnet.yaml)"
+	@if [ -f "$(CLUSTER_SHIM)" ]; then \
+		install -m 0755 "$(CLUSTER_SHIM)" "$(join $(STAGING_DIR), libexec/container/plugins/cluster/resources/cluster-shim)"; \
+	elif [ -z "$(ALLOW_MISSING_CLUSTER_SHIM)" ]; then \
+		echo "Warning: packaging without cluster-shim; $(CLUSTER_SHIM) does not exist." >&2; \
+	fi
+	@install "$(BUILD_BIN_DIR)/cluster-hoststore" "$(join $(STAGING_DIR), libexec/container/plugins/cluster-hoststore/bin/cluster-hoststore)"
+	@install Sources/Plugins/ClusterHostStore/config.toml "$(join $(STAGING_DIR), libexec/container/plugins/cluster-hoststore/config.toml)"
 	@install "$(BUILD_BIN_DIR)/container-build" "$(join $(STAGING_DIR), libexec/container/plugins/build/bin/build)"
 	@install Sources/Plugins/ContainerBuild/config.toml "$(join $(STAGING_DIR), libexec/container/plugins/build/config.toml)"
 	@install "$(BUILD_BIN_DIR)/container-builder" "$(join $(STAGING_DIR), libexec/container/plugins/builder/bin/builder)"
@@ -174,14 +272,22 @@ $(STAGING_DIR):
 
 .PHONY: installer-pkg
 installer-pkg: $(STAGING_DIR)
+	@if [ "$(STRIP_BINARIES)" = "true" ]; then \
+		echo Stripping container binaries...; \
+		for bin in $(STAGED_EXECUTABLES); do \
+			strip $(STRIP_OPTS) "$(STAGING_DIR)$$bin" || exit 1; \
+		done; \
+	fi
 	@echo Signing container binaries...
 	@codesign $(CODESIGN_OPTS) --identifier com.apple.container.cli "$(join $(STAGING_DIR), bin/container)"
 	@codesign $(CODESIGN_OPTS) --identifier com.apple.container.apiserver "$(join $(STAGING_DIR), bin/container-apiserver)"
 	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. "$(join $(STAGING_DIR), libexec/container/plugins/container-core-images/bin/container-core-images)"
+	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. "$(join $(STAGING_DIR), libexec/container/plugins/container-core-clusters/bin/container-core-clusters)"
 	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. --entitlements=signing/container-runtime-linux.entitlements "$(join $(STAGING_DIR), libexec/container/plugins/container-runtime-linux/bin/container-runtime-linux)"
 	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. --entitlements=signing/container-network-vmnet.entitlements "$(join $(STAGING_DIR), libexec/container/plugins/container-network-vmnet/bin/container-network-vmnet)"
 	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. "$(join $(STAGING_DIR), libexec/container/plugins/machine-apiserver/bin/machine-apiserver)"
 	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. "$(join $(STAGING_DIR), libexec/container/plugins/cluster/bin/cluster)"
+	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. "$(join $(STAGING_DIR), libexec/container/plugins/cluster-hoststore/bin/cluster-hoststore)"
 	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. "$(join $(STAGING_DIR), libexec/container/plugins/build/bin/build)"
 	@codesign $(CODESIGN_OPTS) --prefix=com.apple.container. "$(join $(STAGING_DIR), libexec/container/plugins/builder/bin/builder)"
 
@@ -191,14 +297,24 @@ installer-pkg: $(STAGING_DIR)
 
 .PHONY: dsym
 dsym:
-	@echo Copying debug symbols...
+	@echo Collecting debug symbols...
 	@rm -rf "$(DSYM_DIR)"
 	@mkdir -p "$(DSYM_DIR)"
-	@cp -a "$(BUILD_BIN_DIR)/container-runtime-linux.dSYM" "$(DSYM_DIR)"
-	@cp -a "$(BUILD_BIN_DIR)/container-network-vmnet.dSYM" "$(DSYM_DIR)"
-	@cp -a "$(BUILD_BIN_DIR)/container-core-images.dSYM" "$(DSYM_DIR)"
-	@cp -a "$(BUILD_BIN_DIR)/container-apiserver.dSYM" "$(DSYM_DIR)"
-	@cp -a "$(BUILD_BIN_DIR)/container.dSYM" "$(DSYM_DIR)"
+	@bin_dir="$(BUILD_BIN_DIR)"; \
+	for product in $(DSYM_PRODUCTS); do \
+		if [ -d "$$bin_dir/$$product.dSYM" ]; then \
+			cp -a "$$bin_dir/$$product.dSYM" "$(DSYM_DIR)" || exit 1; \
+		else \
+			echo "The build produced no dSYM for $$product, generating one..."; \
+			dsymutil "$$bin_dir/$$product" -o "$(DSYM_DIR)/$$product.dSYM" || exit 1; \
+		fi; \
+		built=$$(dwarfdump --uuid "$$bin_dir/$$product" | awk '{print $$2}' | sort); \
+		archived=$$(dwarfdump --uuid "$(DSYM_DIR)/$$product.dSYM" | awk '{print $$2}' | sort); \
+		if [ -z "$$built" ] || [ "$$built" != "$$archived" ]; then \
+			echo "error: the dSYM for $$product does not match the built binary"; \
+			exit 1; \
+		fi; \
+	done
 
 	@echo Packaging the debug symbols...
 	@(cd "$(dir $(DSYM_DIR))" ; zip -r $(notdir $(DSYM_PATH)) $(notdir $(DSYM_DIR)))
@@ -230,6 +346,7 @@ COV_BINARIES := \
 	$(BUILD_BIN_DIR)/container-runtime-linux \
 	$(BUILD_BIN_DIR)/container-network-vmnet \
 	$(BUILD_BIN_DIR)/container-core-images \
+	$(BUILD_BIN_DIR)/container-core-clusters \
 	$(BUILD_BIN_DIR)/machine-apiserver \
 	$(BUILD_BIN_DIR)/container-build \
 	$(BUILD_BIN_DIR)/container-builder
@@ -298,39 +415,42 @@ PRESERVE_KERNELS ?= false
 # Override with SCRATCH_ROOT=/your/path on the command line.
 SCRATCH_ROOT ?= $(ROOT_DIR)/.test-scratch
 
+# A copy of $(MAKE), for recipes that run the integration passes. GNU make runs any recipe
+# line that mentions $(MAKE) even under `make -n`, which would stop and start the services.
+SELF_MAKE := $(MAKE)
+
 define RUN_INTEGRATION
-	@echo Ensuring apiserver stopped before the CLI integration tests...
-	@bin/container system stop && sleep 3 && scripts/ensure-container-stopped.sh
-	@if [ -n "$(APP_ROOT)" ]; then \
-		mkdir -p $(APP_ROOT) ; \
-		if [ "$(PRESERVE_KERNELS)" = "true" ]; then \
-			echo "Clearing application data under $(APP_ROOT) (preserving kernels)..." ; \
-			find "$(APP_ROOT)" -mindepth 1 -maxdepth 1 ! -name kernels -exec rm -rf {} + ; \
-		else \
-			echo "Clearing application data under $(APP_ROOT)..." ; \
-			find "$(APP_ROOT)" -mindepth 1 -maxdepth 1 -exec rm -rf {} + ; \
-		fi ; \
-	fi
 	@echo Running the integration tests...
-	@$(INTEGRATION_PROFILE_ENV) bin/container --debug system start --timeout 60 --enable-kernel-install $(SYSTEM_START_OPTS) && \
-	{ \
-		if [ -n "$(APP_ROOT)" ]; then CONTAINER_APP_ROOT=$(APP_ROOT) && export CONTAINER_APP_ROOT ; fi ; \
-		CLITEST_LOG_ROOT=$(LOG_ROOT) && export CLITEST_LOG_ROOT ; \
-		CLITEST_SCRATCH_ROOT=$(SCRATCH_ROOT) && export CLITEST_SCRATCH_ROOT ; \
-		CONTAINER_CLI_PATH=$(ROOT_DIR)/bin/container && export CONTAINER_CLI_PATH ; \
-		echo "==> Starting warmup tests" && \
-		$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) --filter "$(WARMUP_FILTER)" && \
-		echo "==> Starting $(words $(CONCURRENT_TEST_SUITES)) test suites concurrently (width=$(PARALLEL_WIDTH))" && \
-		$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(CONCURRENT_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width $(PARALLEL_WIDTH) --filter "$(CONCURRENT_FILTER)" && \
-		echo "==> Starting $(words $(SERIAL_TEST_SUITES)) test suites serially" && \
-		$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(GLOBAL_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width 1 --filter "$(SERIAL_FILTER)" ; \
-		exit_code=$$? ; \
-		$(INTEGRATION_POST_TEST) \
-		echo Ensuring apiserver stopped after the CLI integration tests ; \
-		scripts/ensure-container-stopped.sh ; \
-		exit $${exit_code} ; \
-	}
+	@scripts/with-container-services.sh \
+		--install-root "$(ROOT_DIR)" --debug --timeout 60 \
+		$(if $(strip $(APP_ROOT)),--app-root "$(strip $(APP_ROOT))" $(if $(filter true,$(PRESERVE_KERNELS)),--clean-keep-kernels,--clean)) \
+		$(if $(strip $(LOG_ROOT)),--log-root "$(strip $(LOG_ROOT))") \
+		$(if $(strip $(INTEGRATION_PROFILE_ENV)),--start-env "$(strip $(INTEGRATION_PROFILE_ENV))") \
+		-- "$(SELF_MAKE)" --no-print-directory integration-phases \
+		ENABLE_TESTING="$(ENABLE_TESTING)" \
+		INTEGRATION_SWIFT_EXTRA="$(INTEGRATION_SWIFT_EXTRA)" INTEGRATION_POST_TEST="$(INTEGRATION_POST_TEST)"
 endef
+
+# The three integration passes. `make integration` runs this under
+# scripts/with-container-services.sh, which stops any running services and starts the
+# ones under test before it, and stops them again afterwards. The coverage target sets
+# INTEGRATION_SWIFT_EXTRA and INTEGRATION_POST_TEST for itself only, so they are passed in.
+# So is ENABLE_TESTING, which the integration goals set for themselves only. Without it a
+# release build would rebuild here without -enable-testing.
+.PHONY: integration-phases
+integration-phases:
+	@CLITEST_LOG_ROOT=$(LOG_ROOT) && export CLITEST_LOG_ROOT ; \
+	CLITEST_SCRATCH_ROOT=$(SCRATCH_ROOT) && export CLITEST_SCRATCH_ROOT ; \
+	CONTAINER_CLI_PATH=$(ROOT_DIR)/bin/container && export CONTAINER_CLI_PATH ; \
+	echo "==> Starting warmup tests" && \
+	$(SWIFT) test $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) --filter "$(WARMUP_FILTER)" && \
+	echo "==> Starting $(words $(CONCURRENT_TEST_SUITES)) test suites concurrently (width=$(PARALLEL_WIDTH))" && \
+	$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(CONCURRENT_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width $(PARALLEL_WIDTH) --filter "$(CONCURRENT_FILTER)" && \
+	echo "==> Starting $(words $(SERIAL_TEST_SUITES)) test suites serially" && \
+	$(SWIFT) test --skip-build $(INTEGRATION_SWIFT_EXTRA) -c $(BUILD_CONFIGURATION) $(SWIFT_CONFIGURATION) $(GLOBAL_EVENT_STREAM_OPTS) --experimental-maximum-parallelization-width 1 --filter "$(SERIAL_FILTER)" ; \
+	exit_code=$$? ; \
+	$(INTEGRATION_POST_TEST) \
+	exit $${exit_code}
 
 .PHONY: integration
 integration: container init-block
@@ -442,6 +562,11 @@ docs:
 	@rm -rf _site
 	@scripts/make-docs.sh _site container
 
+.PHONY: demo-gif
+demo-gif:
+	@echo Recording the README demo...
+	@scripts/record-demo.sh
+
 .PHONY: cleancontent
 cleancontent:
 	@bin/container system stop || true
@@ -449,7 +574,21 @@ cleancontent:
 	@rm -rf ~/Library/Application\ Support/com.apple.container
 
 .PHONY: clean
-clean: cleantest cleanbuild
+clean: cleanclustershim cleantest cleanbuild
+
+.PHONY: cleanclustershim
+cleanclustershim:
+	@echo Cleaning cluster-shim build files...
+	@"$(MAKE)" -C cluster-shim clean
+
+# Also removes the Swift build image and volume, the kernel and the other data that
+# cluster-shim builds reuse, so the next build downloads and creates them again.
+.PHONY: cleanclustershimdata
+cleanclustershimdata:
+	@echo Stopping container services...
+	@if [ -x "$(CLUSTER_SHIM_CLI)" ]; then "$(CLUSTER_SHIM_CLI)" system stop 2>/dev/null || true ; fi
+	@scripts/ensure-container-stopped.sh || true
+	@if [ -n "$(CLUSTER_SHIM_APP_ROOT)" ]; then echo "Removing $(CLUSTER_SHIM_APP_ROOT)..." ; rm -rf "$(CLUSTER_SHIM_APP_ROOT)" ; fi
 
 .PHONY: cleanbuild
 cleanbuild:

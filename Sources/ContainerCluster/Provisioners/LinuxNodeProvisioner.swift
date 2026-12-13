@@ -35,7 +35,9 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
     private let registryScheme: String
     private let maxConcurrentDownloads: Int
     private let remove: Bool
+    private let containerSystemConfig: ContainerSystemConfig
     private let fqdn: String?
+    private let sharedImageStore: Bool
 
     /// - Parameters:
     ///   - name: Name of this node. The control plane is named after the cluster;
@@ -51,7 +53,9 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         registryScheme: String = "https",
         maxConcurrentDownloads: Int = 3,
         remove: Bool = false,
-        fqdn: String? = nil
+        containerSystemConfig: ContainerSystemConfig,
+        fqdn: String? = nil,
+        sharedImageStore: Bool = false
     ) throws {
         guard !roles.isEmpty else {
             throw ContainerizationError(.invalidArgument, message: "LinuxNode roles must not be empty")
@@ -72,12 +76,23 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         self.registryScheme = registryScheme
         self.maxConcurrentDownloads = maxConcurrentDownloads
         self.remove = remove
+        self.containerSystemConfig = containerSystemConfig
         self.fqdn = fqdn
+        self.sharedImageStore = sharedImageStore
     }
 
     public func provision(log: Logger) async throws {
-        let containerSystemConfig: ContainerSystemConfig = try await ConfigurationLoader.load()
         let resolvedImage = nodeImage ?? ClusterHelper.nodeImage
+        var volumes: [String] = []
+        if sharedImageStore {
+            _ = try await ClusterHelper.clusterShimURL(log: log)
+            let hostStoreSocket = ClusterHelper.hostStoreSocketPath.string
+            guard FileManager.default.fileExists(atPath: hostStoreSocket) else {
+                throw ContainerizationError(
+                    .notFound, message: "host store socket \(hostStoreSocket) not found; is the cluster-hoststore plugin installed and running?")
+            }
+            volumes.append("\(hostStoreSocket):\(ClusterHelper.nodeHostStoreSocketPath)")
+        }
         try await ClusterHelper.ensureImage(nodeImage: resolvedImage, log: log, containerSystemConfig: containerSystemConfig)
 
         let isControlPlane = roles.contains(StandardRoles.controlPlane)
@@ -122,7 +137,7 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
             tmpFs: [],
             useInit: false,
             virtualization: false,
-            volumes: []
+            volumes: volumes
         )
 
         let updatedResource = ClusterHelper.defaultedResourceFlags(Flags.Resource(cpus: cpus, memory: memory))
@@ -289,16 +304,48 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         }
     }
 
+    /// Configures the node. With `sharedImageStore`, it also installs cluster-shim
+    /// so the node can use images from the host image store.
     private func prepareNode(nodeID: String, client: ContainerClient, log: Logger) async throws {
-        log.info("Preparing node", metadata: ["id": "\(nodeID)"])
+        log.info("Preparing node", metadata: ["id": "\(nodeID)", "sharedImageStore": "\(sharedImageStore)"])
+        var script = Self.nodePrepScript
+        if sharedImageStore {
+            let shim = try await ClusterHelper.clusterShimURL(log: log)
+            try await client.copyIn(id: nodeID, source: shim.path, destination: ClusterHelper.nodeShimPath, mode: 0o755)
+            script = script + "\n" + Self.hostImagesScript
+        }
+
         let result = try await ClusterHelper.execCapture(
             containerId: nodeID, executable: "/bin/sh",
-            arguments: ["-c", Self.nodePrepScript], client: client)
+            arguments: ["-c", script], client: client)
         guard result.code == 0 else {
             throw ContainerizationError(.internalError, message: "node prep failed on \(nodeID): \(result.output)")
         }
     }
 
+    /// Installs and starts cluster-shim as a systemd service. The kubelet uses it
+    /// as its image service, set in `ClusterBootstrapper.initConfigYAML`.
+    private static var hostImagesScript: String {
+        """
+        set -e
+        cat > /etc/systemd/system/cluster-shim.service <<'EOF'
+        [Unit]
+        Description=container cluster host image service
+        After=containerd.service
+
+        [Service]
+        ExecStart=\(ClusterHelper.nodeShimPath)
+        Restart=always
+
+        [Install]
+        WantedBy=multi-user.target
+        EOF
+        systemctl daemon-reload
+        systemctl enable --now cluster-shim
+        """
+    }
+
+    /// Configures containerd, networking and the pause image for the cluster.
     private static var nodePrepScript: String {
         """
         set -e
@@ -312,8 +359,32 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         sysctl -w net.bridge.bridge-nf-call-ip6tables=1 2>/dev/null || true
         systemctl restart containerd
         ctr -n k8s.io images tag registry.k8s.io/pause:3.10 registry.k8s.io/pause:3.10.1 2>/dev/null || true
-        /usr/sbin/iptables -t mangle -A OUTPUT  -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1220
-        /usr/sbin/iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1220
+        \(iptablesSetupScript())
         """
     }
+
+    static func iptablesSetupScript(
+        nftPath: String = "/usr/sbin/iptables-nft",
+        legacyPath: String = "/usr/sbin/iptables-legacy",
+        ip6LegacyPath: String = "/usr/sbin/ip6tables-legacy",
+        updateAlternativesPath: String = "/usr/bin/update-alternatives",
+        iptablesPath: String = "/usr/sbin/iptables"
+    ) -> String {
+        """
+        if ! \(shellQuote(nftPath)) -t mangle -S >/dev/null 2>&1; then
+          \(shellQuote(updateAlternativesPath)) --set iptables \(shellQuote(legacyPath))
+          \(shellQuote(updateAlternativesPath)) --set ip6tables \(shellQuote(ip6LegacyPath))
+        fi
+        \(shellQuote(iptablesPath)) -t mangle -C OUTPUT -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1220 2>/dev/null || \\
+          \(shellQuote(iptablesPath)) -t mangle -A OUTPUT -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1220
+        \(shellQuote(iptablesPath)) -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1220 2>/dev/null || \\
+          \(shellQuote(iptablesPath)) -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1220
+        """
+    }
+
+    /// Quotes a value as one shell word, including any embedded single quotes.
+    private static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
 }
