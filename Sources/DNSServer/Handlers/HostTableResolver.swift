@@ -46,11 +46,10 @@ public struct HostTableResolver: DNSHandler {
         switch question.type {
         case ResourceRecordType.host:
             record = answerHost(question: question, key: key)
-        case ResourceRecordType.host6:
-            // Return NODATA (noError with empty answers) for AAAA queries ONLY if A record exists.
+        default:
+            // Return NODATA (noError with empty answers) for AAAA and other record types ONLY if A record exists.
             // This is required because musl libc has issues when A record exists but AAAA returns NXDOMAIN.
             // musl treats NXDOMAIN on AAAA as "domain doesn't exist" and fails DNS resolution entirely.
-            // NODATA correctly indicates "no IPv6 address available, but domain exists".
             if hosts4[key] != nil {
                 return Message(
                     id: query.id,
@@ -62,14 +61,6 @@ public struct HostTableResolver: DNSHandler {
             }
             // If hostname doesn't exist, return nil which will become NXDOMAIN
             return nil
-        default:
-            return Message(
-                id: query.id,
-                type: .response,
-                returnCode: .notImplemented,
-                questions: query.questions,
-                answers: []
-            )
         }
 
         guard let record else {

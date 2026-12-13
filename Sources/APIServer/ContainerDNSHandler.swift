@@ -53,10 +53,14 @@ struct ContainerDNSHandler: DNSHandler {
             }
             record = result.record
         default:
+            // NODATA for other record types if the hostname exists, else nil (NXDOMAIN).
+            guard try await networkService.lookup(hostname: question.name) != nil else {
+                return nil
+            }
             return Message(
                 id: query.id,
                 type: .response,
-                returnCode: .notImplemented,
+                returnCode: .noError,
                 questions: query.questions,
                 answers: []
             )
