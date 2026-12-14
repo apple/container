@@ -41,30 +41,23 @@ public struct Utility {
         return name
     }
 
-    public static func imageReferenceAliases(
+    package static func imageReferenceAliases(
         _ reference: String,
         containerSystemConfig: ContainerSystemConfig
     ) throws -> Set<String> {
-        let localReference = try Reference.parse(reference)
-        localReference.normalize()
-        return [
-            reference,
-            localReference.description,
-            try ClientImage.normalizeReference(reference, containerSystemConfig: containerSystemConfig),
-        ]
+        var names = try ClientImage.storedLookupNames(for: reference, containerSystemConfig: containerSystemConfig)
+        names.insert(try ClientImage.annotatedLookupName(for: reference))
+        return names
     }
 
     public static func isInfraImage(name: String, builderImage: String, initImage: String) -> Bool {
         [builderImage, initImage].contains(name)
     }
 
-    public static func isInfraImage(name: String, containerSystemConfig: ContainerSystemConfig) throws -> Bool {
-        for infraImage in [containerSystemConfig.build.image, containerSystemConfig.vminit.image] {
-            if try imageReferenceAliases(infraImage, containerSystemConfig: containerSystemConfig).contains(name) {
-                return true
-            }
+    package static func isInfraImage(name: String, containerSystemConfig: ContainerSystemConfig) throws -> Bool {
+        try containerSystemConfig.infraImages.contains { image in
+            try imageReferenceAliases(image, containerSystemConfig: containerSystemConfig).contains(name)
         }
-        return false
     }
 
     /// Returns the infra images that an image stored under any of `names` would replace.
@@ -77,8 +70,7 @@ public struct Utility {
             // the tagged reference (for example, "myinit" as "myinit:latest"), or by its
             // stored name, compared with the reference as written and its fully qualified
             // form. An archive that declares any of these names could replace an infra image.
-            var lookupNames = try ClientImage.storedLookupNames(for: image, containerSystemConfig: containerSystemConfig)
-            lookupNames.insert(try ClientImage.annotatedLookupName(for: image))
+            let lookupNames = try imageReferenceAliases(image, containerSystemConfig: containerSystemConfig)
             return names.contains { lookupNames.contains($0) }
         }
     }
