@@ -183,6 +183,11 @@ public struct Message: Sendable {
 
     /// Serialize this message to raw data.
     public func serialize() throws -> Data {
+        // RFC 1035 header RCODE is 4 bits (0...15); extended codes (16...23) require EDNS0 OPT records.
+        guard returnCode.rawValue <= 0x0F else {
+            throw DNSBindError.unsupportedValue(type: "Message", field: "rcode")
+        }
+
         // Calculate exact buffer size.
         var bufferSize = Self.headerSize
         for question in questions {
@@ -191,10 +196,13 @@ public struct Message: Sendable {
             bufferSize += (try DNSName(labels: n.isEmpty ? [] : n.split(separator: ".", omittingEmptySubsequences: false).map(String.init))).size + 4
         }
         for answer in answers {
-            // name + type + class + ttl + rdlen + rdata
-            let n = answer.name.hasSuffix(".") ? String(answer.name.dropLast()) : answer.name
-            let rdataSize = answer.type == .host ? 4 : 16
-            bufferSize += (try DNSName(labels: n.isEmpty ? [] : n.split(separator: ".", omittingEmptySubsequences: false).map(String.init))).size + 10 + rdataSize
+            bufferSize += try answer.serializedSize()
+        }
+        for authority in authorities {
+            bufferSize += try authority.serializedSize()
+        }
+        for record in additional {
+            bufferSize += try record.serializedSize()
         }
 
         var buffer = [UInt8](repeating: 0, count: bufferSize)
@@ -209,12 +217,12 @@ public struct Message: Sendable {
         // Build and write flags
         var flags: UInt16 = 0
         flags |= type == .response ? 0x8000 : 0
-        flags |= UInt16(operationCode.rawValue) << 11
+        flags |= UInt16(operationCode.rawValue & 0x0F) << 11
         flags |= authoritativeAnswer ? 0x0400 : 0
         flags |= truncation ? 0x0200 : 0
         flags |= recursionDesired ? 0x0100 : 0
         flags |= recursionAvailable ? 0x0080 : 0
-        flags |= UInt16(returnCode.rawValue)
+        flags |= UInt16(returnCode.rawValue & 0x0F)
 
         guard let newOffset = buffer.copyIn(as: UInt16.self, value: flags.bigEndian, offset: offset) else {
             throw DNSBindError.marshalFailure(type: "Message", field: "flags")
