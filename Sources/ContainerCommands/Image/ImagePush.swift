@@ -71,12 +71,16 @@ extension Application {
                 ignoreSmallSize: true
             )
 
-            let progress = ProgressBar(config: progressConfig)
+            let progress = ProgressBar(config: progressConfig, statusTitle: "Push \(image.reference)")
+            var succeeded = false
             defer {
                 progress.finish()
+                progress.reportCompletion(success: succeeded)
             }
+            progress.setProgramStatusMessage("Uploading")
             progress.start()
             _ = try await image.push(platform: p, scheme: scheme, containerSystemConfig: containerSystemConfig, progressUpdate: progress.handler)
+            succeeded = true
             progress.finish()
             print(image.reference)
         }

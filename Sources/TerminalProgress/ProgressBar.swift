@@ -21,6 +21,9 @@ import Synchronization
 public final class ProgressBar: Sendable {
     let config: ProgressConfig
     let state: Mutex<State>
+    private let statusTitle: String
+    private let statusTitleField: String
+    private let programStatus = Mutex((finished: false, lastReport: "", messageField: ""))
     let term: FileHandle?
     let termQueue = DispatchQueue(label: "com.apple.container.ProgressBar")
 
@@ -31,8 +34,14 @@ public final class ProgressBar: Sendable {
 
     /// Creates a new progress bar.
     /// - Parameter config: The configuration for the progress bar.
-    public init(config: ProgressConfig) {
+    /// - Parameter statusTitle: The task title for terminal status reports. An empty title disables reporting.
+    public init(config: ProgressConfig, statusTitle: String = "") {
         self.config = config
+        // OSC 7501 caps title text at 192 UTF-8 bytes before Base64 encoding.
+        let maxTitleBytes = 192
+        let title = Self.boundedStatusText(statusTitle, maxBytes: maxTitleBytes)
+        self.statusTitle = title
+        self.statusTitleField = Data(title.utf8).base64EncodedString()
         switch config.outputMode {
         case .ansi, .color:
             term = isatty(config.terminal.fileDescriptor) == 1 ? config.terminal : nil
@@ -121,6 +130,51 @@ public final class ProgressBar: Sendable {
         }
     }
 
+    private enum ProgramStatus: String {
+        case working, done, error
+    }
+
+    private static func boundedStatusText(_ text: String, maxBytes: Int) -> String {
+        var text = String(text.prefix(maxBytes))
+        text.removeAll { $0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
+        while text.utf8.count > maxBytes { text.removeLast() }
+        return text
+    }
+
+    /// Sets the message included in working reports.
+    /// - Parameter message: The text to include in working reports. An empty string omits the message field.
+    public func setProgramStatusMessage(_ message: String) {
+        // OSC 7501 caps message text at 2048 UTF-8 bytes before Base64 encoding.
+        let maxMessageBytes = 2048
+        let text = Self.boundedStatusText(message, maxBytes: maxMessageBytes)
+        let field = text.isEmpty ? "" : ":msg=\(Data(text.utf8).base64EncodedString())"
+        programStatus.withLock { $0.messageField = field }
+    }
+
+    /// Reports the command outcome independently of visual cleanup.
+    /// - Parameter success: Whether the command succeeded. Sends `done` if true and `error` otherwise.
+    public func reportCompletion(success: Bool) {
+        reportStatus(success ? .done : .error)
+    }
+
+    private func reportStatus(_ state: ProgramStatus, percent: Int? = nil) {
+        guard !statusTitle.isEmpty, term != nil, config.outputMode != .plain, !config.disableProgressUpdates else { return }
+        let progressField = percent.map { ":progress=\($0)" } ?? ""
+        programStatus.withLock { status in
+            guard !status.finished else { return }
+            let messageField = state == .working ? status.messageField : ""
+            let report = "\u{1B}]7501;state=\(state.rawValue):app=container:title=\(statusTitleField)\(progressField)\(messageField)\u{1B}\\"
+            guard status.lastReport != report else { return }
+            if status.lastReport.isEmpty {
+                // OSC 2 sets the window title. OSC 7501 sets the subtitle.
+                display("\u{1B}]2;\(statusTitle)\u{1B}\\")
+            }
+            display(report)
+            status.finished = state != .working
+            status.lastReport = report
+        }
+    }
+
     /// Finishes the progress bar.
     /// - Parameter clearScreen: If true, clears the progress bar from the screen.
     public func finish(clearScreen: Bool = false) {
@@ -184,9 +238,21 @@ extension ProgressBar {
             state.lastPlainRenderTime = now
         }
 
+        if !statusTitle.isEmpty, config.outputMode != .plain {
+            let total = state.totalSize ?? Int64(state.totalItems ?? 0)
+            let percent = total > 0 && allowsProgress(for: state) ? max(0, state.percent) : nil
+            reportStatus(.working, percent: percent)
+        }
+
         let output = draw(state: state)
         let terminating = config.outputMode == .plain ? "\n" : "\r"
         displayText(output, state: &state, terminating: terminating)
+    }
+
+    private func allowsProgress(for state: State) -> Bool {
+        guard config.ignoreSmallSize, let totalSize = state.totalSize else { return true }
+        let metadataSizeThreshold = 1024 * 1024  // 1 MiB
+        return totalSize > metadataSizeThreshold
     }
 
     /// Detail levels for progressive truncation.
@@ -258,13 +324,13 @@ extension ProgressBar {
             }
         }
 
-        let allowProgress = !config.ignoreSmallSize || state.totalSize == nil || state.totalSize! > Int64(1024 * 1024)
+        let allowProgress = allowsProgress(for: state)
         let value = state.totalSize != nil ? state.size : Int64(state.items)
         let total = state.totalSize ?? Int64(state.totalItems ?? 0)
 
         // Percent - always shown if configured
         if config.showPercent && total > 0 && allowProgress {
-            let percentText = state.finished ? "100%" : state.percent
+            let percentText = state.finished ? "100%" : state.percentText
             let percentColor = state.finished ? EscapeSequence.green : EscapeSequence.yellow
             components.append(colored(percentText, percentColor))
         }

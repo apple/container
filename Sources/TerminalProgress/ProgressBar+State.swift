@@ -54,15 +54,16 @@ extension ProgressBar {
             size.formattedSizeSpeed(from: startTime)
         }
 
-        var percent: String {
+        var percentText: String { "\(percent)%" }
+
+        var percent: Int {
             var value = 0
             if let totalSize, totalSize > 0 {
                 value = Int(size * 100 / totalSize)
             } else if let totalItems, totalItems > 0 {
                 value = Int(items * 100 / totalItems)
             }
-            value = min(value, 100)
-            return "\(value)%"
+            return min(value, 100)
         }
 
         var startTime: DispatchTime
