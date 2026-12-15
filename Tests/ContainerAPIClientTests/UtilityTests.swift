@@ -22,6 +22,11 @@ import Testing
 
 @testable import ContainerAPIClient
 
+// Attachments to non-default networks need macOS 26 (Utility.getAttachmentConfigurations).
+private let needsMacOS26: ConditionTrait = .enabled(
+    if: ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)),
+    "non-default networks need macOS 26")
+
 struct UtilityTests {
 
     @Test("Parse simple key-value pairs")
@@ -233,7 +238,7 @@ struct UtilityTests {
         #expect(ports[1].count == 100)
     }
 
-    @Test("Aliases from the network specification land on the attachment they were declared for")
+    @Test("Aliases from the network specification land on the attachment they were declared for", needsMacOS26)
     func testAttachmentConfigurationsCarryAliases() throws {
         let networks = [
             Parser.ParsedNetwork(name: "default", aliases: ["api.test", ".foo.test"]),
@@ -256,7 +261,7 @@ struct UtilityTests {
         #expect(attachments[1].options.aliases.isEmpty)
     }
 
-    @Test("Aliases are carried to a later attachment")
+    @Test("Aliases are carried to a later attachment", needsMacOS26)
     func testAttachmentConfigurationsCarryAliasesOnLaterNetworks() throws {
         let networks = [
             Parser.ParsedNetwork(name: "default"),
@@ -328,7 +333,7 @@ struct UtilityTests {
         }
     }
 
-    @Test("Aliases in a network specification are qualified when the attachments are built")
+    @Test("Aliases in a network specification are qualified when the attachments are built", needsMacOS26)
     func testAttachmentConfigurationsQualifyAliases() throws {
         let networks = [
             Parser.ParsedNetwork(name: "default", aliases: ["api", ".foo"]),
