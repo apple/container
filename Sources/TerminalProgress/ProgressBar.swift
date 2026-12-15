@@ -165,10 +165,6 @@ public final class ProgressBar: Sendable {
             let messageField = state == .working ? status.messageField : ""
             let report = "\u{1B}]7501;state=\(state.rawValue):app=container:title=\(statusTitleField)\(progressField)\(messageField)\u{1B}\\"
             guard status.lastReport != report else { return }
-            if status.lastReport.isEmpty {
-                // OSC 2 sets the window title. OSC 7501 sets the subtitle.
-                display("\u{1B}]2;\(statusTitle)\u{1B}\\")
-            }
             display(report)
             status.finished = state != .working
             status.lastReport = report
