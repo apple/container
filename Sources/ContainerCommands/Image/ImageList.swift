@@ -86,9 +86,9 @@ extension Application {
             }
         }
 
-        /// Renders readable images before reporting any skipped entries as a
-        /// command failure, so callers can use the partial output without
-        /// mistaking it for a complete listing.
+        /// Renders readable images. Unreadable images are reported through
+        /// `onError` and omitted so that one corrupt entry doesn't fail the
+        /// whole listing.
         static func renderImages(
             images: [ClientImage],
             format: ListFormat,
@@ -98,7 +98,6 @@ extension Application {
             emit: (String) -> Void
         ) async throws {
             var resources: [ImageResource] = []
-            var skipped = 0
             for image in images {
                 do {
                     resources.append(try await resolve(image))
@@ -107,7 +106,6 @@ extension Application {
                         throw error
                     }
                     onError(image, error)
-                    skipped += 1
                 }
             }
 
@@ -116,10 +114,6 @@ extension Application {
                     return Output.renderTable(resources.flatMap { VerboseImageRow.rows(for: $0) })
                 }
                 return Output.renderTable(resources)
-            }
-
-            if skipped > 0 {
-                throw ContainerizationError(.invalidState, message: "failed to read \(skipped) image(s)")
             }
         }
 
