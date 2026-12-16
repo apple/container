@@ -55,7 +55,15 @@ extension ContainerFixture {
 
     /// Returns true if an image with the given exact reference is present.
     public func isImagePresent(_ targetImage: String) throws -> Bool {
-        try doListImages().contains { $0.configuration.name == targetImage }
+        let result = try run(["image", "inspect", targetImage])
+        guard result.status == 0 else {
+            if result.error.contains("image not found") {
+                return false
+            }
+            throw CommandError.nonZeroExit(result.status, result.error)
+        }
+        let images = try JSONDecoder().decode([ImageInspectOutput].self, from: result.outputData)
+        return images.contains { $0.configuration.name == targetImage }
     }
 
     /// Tags `image` with `newName`.
