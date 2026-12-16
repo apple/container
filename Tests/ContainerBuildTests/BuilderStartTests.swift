@@ -51,4 +51,41 @@ struct BuilderStartTests {
 
         #expect(Builder.dnsConfigurationChanged(existing: nil, desired: desired))
     }
+
+    // MARK: - Shim arguments
+
+    @Test
+    func shimArgumentsLeaveDebugOffByDefault() {
+        #expect(Builder.shimArguments(debug: false, useRosetta: true) == ["--vsock"])
+    }
+
+    @Test
+    func shimArgumentsAddDebugWhenAsked() {
+        #expect(Builder.shimArguments(debug: true, useRosetta: true) == ["--debug", "--vsock"])
+    }
+
+    @Test(arguments: [true, false])
+    func shimArgumentsUseQemuOnlyWithoutRosetta(debug: Bool) {
+        let arguments = Builder.shimArguments(debug: debug, useRosetta: false)
+
+        #expect(arguments.contains("--enable-qemu"))
+        #expect(arguments.contains("--vsock"))
+        #expect(arguments.contains("--debug") == debug)
+        #expect(!Builder.shimArguments(debug: debug, useRosetta: true).contains("--enable-qemu"))
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func debugEnabledReadsBackWhatShimArgumentsSet(debug: Bool, useRosetta: Bool) {
+        let arguments = Builder.shimArguments(debug: debug, useRosetta: useRosetta)
+
+        #expect(Builder.debugEnabled(inShimArguments: arguments) == debug)
+    }
+
+    @Test
+    func debugEnabledRecognizesBuildersStartedByEarlierVersions() {
+        // Earlier versions always started the shim with `--debug`.
+        #expect(Builder.debugEnabled(inShimArguments: ["--debug", "--vsock"]))
+        #expect(Builder.debugEnabled(inShimArguments: ["--debug", "--vsock", "--enable-qemu"]))
+        #expect(!Builder.debugEnabled(inShimArguments: []))
+    }
 }

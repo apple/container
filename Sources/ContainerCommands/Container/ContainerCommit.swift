@@ -63,7 +63,11 @@ extension Application {
                 sourceImage: sourceImage
             )
 
-            try await ImageLoad.load(from: FilePath(imageArchive.path()), log: log)
+            try await ImageLoad.load(
+                from: FilePath(imageArchive.path()),
+                containerSystemConfig: containerSystemConfig,
+                log: log
+            )
         }
     }
 }

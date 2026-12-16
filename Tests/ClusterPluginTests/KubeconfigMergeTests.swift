@@ -386,6 +386,34 @@ struct MergeConfigTests {
         #expect(result.clusters.first { $0.name == "dev" }?.cluster.server == "https://127.0.0.1:6446")
     }
 
+    @Test func mergeIntoExistingEmptyFileSucceeds() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        // An existing but empty file, as produced by `KUBECONFIG=$(mktemp)`.
+        try "".write(toFile: path.string, atomically: true, encoding: .utf8)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, setCurrentContext: true, log: log)
+
+        let written = try decode(String(contentsOfFile: path.string, encoding: .utf8))
+        #expect(written.clusters.count == 1)
+        #expect(written.clusters[0].name == "dev")
+        #expect(written.currentContext == "dev")
+    }
+
+    @Test func mergeIntoWhitespaceOnlyFileSucceeds() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try "\n    \n".write(toFile: path.string, atomically: true, encoding: .utf8)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, setCurrentContext: true, log: log)
+
+        let written = try decode(String(contentsOfFile: path.string, encoding: .utf8))
+        #expect(written.clusters.count == 1)
+        #expect(written.currentContext == "dev")
+    }
+
     @Test func mergeThrowsWhenExistingFileIsInvalidYAML() throws {
         let (path, cleanup) = try makeTempFile()
         defer { cleanup() }
@@ -409,6 +437,71 @@ struct MergeConfigTests {
         let result = try decode(String(contentsOfFile: path.string, encoding: .utf8))
         #expect(result.currentContext == "second")  // always switches to the most recently created cluster
         #expect(result.clusters.count == 2)
+    }
+}
+
+// MARK: - file-permission behavior
+
+private func mode(ofItemAtPath path: String) throws -> Int {
+    let attrs = try FileManager.default.attributesOfItem(atPath: path)
+    #expect(attrs[.posixPermissions] != nil)
+    return (attrs[.posixPermissions] as? NSNumber)?.intValue ?? -1
+}
+
+@Suite("ClusterHelper.mergeConfig permissions")
+struct MergeConfigPermissionTests {
+
+    @Test func newKubeconfigIsOwnerOnly() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)
+    }
+
+    @Test func existingWorldReadableKubeconfigIsTightened() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try encode(makeConfig(clusterName: "old")).write(toFile: path.string, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.string)
+        #expect(try mode(ofItemAtPath: path.string) == 0o644)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)
+    }
+
+    @Test func createdDirectoryIsOwnerOnly() throws {
+        let base = FilePath(FileManager.default.temporaryDirectory.path)
+            .appending("kubeconfig-test-\(UUID().uuidString)")
+        let dir = base.appending(".kube")
+        let path = dir.appending("config")
+        defer { try? FileManager.default.removeItem(atPath: base.string) }
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: dir.string) == 0o700)
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)
+    }
+
+    @Test func existingDirectoryModeIsLeftUntouched() throws {
+        let dir = FilePath(FileManager.default.temporaryDirectory.path)
+            .appending("kubeconfig-test-\(UUID().uuidString)")
+        let path = dir.appending("config")
+        defer { try? FileManager.default.removeItem(atPath: dir.string) }
+
+        // A pre-existing directory (e.g. a user-chosen location) is not re-permissioned.
+        try FileManager.default.createDirectory(
+            atPath: dir.string, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o755])
+        #expect(try mode(ofItemAtPath: dir.string) == 0o755)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        #expect(try mode(ofItemAtPath: dir.string) == 0o755)  // left as-is
+        #expect(try mode(ofItemAtPath: path.string) == 0o600)  // file still owner-only
     }
 }
 
@@ -515,6 +608,18 @@ struct KubeconfigEnvTests {
             }
         }
 
+        @Test func tightensPermissions() throws {
+            try withKubeconfig(makeConfig(clusterName: "dev")) {
+                let path = ClusterHelper.resolveKubeconfigMergePath()
+                // Simulate a world-readable file left by a vulnerable release.
+                try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.string)
+
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+
+                #expect(try mode(ofItemAtPath: path.string) == 0o600)  // remove path also owner-only
+            }
+        }
+
         @Test func clearsCurrentContextWhenItMatchesDeletedCluster() throws {
             var initial = makeConfig(clusterName: "dev")
             initial.currentContext = "dev"
@@ -548,6 +653,43 @@ struct KubeconfigEnvTests {
                 if let original { setenv("KUBECONFIG", original, 1) } else { unsetenv("KUBECONFIG") }
             }
             try ClusterHelper.removeConfig(containerId: "dev", log: log)
+        }
+
+        private func withKubeconfigFile(contents: String, _ body: (FilePath) throws -> Void) throws {
+            let tmp = FilePath(FileManager.default.temporaryDirectory.path)
+                .appending("kubeconfig-file-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(atPath: tmp.string) }
+            try contents.write(toFile: tmp.string, atomically: true, encoding: .utf8)
+            let original = Darwin.getenv("KUBECONFIG").map { String(cString: $0) }
+            setenv("KUBECONFIG", tmp.string, 1)
+            defer {
+                if let original { setenv("KUBECONFIG", original, 1) } else { unsetenv("KUBECONFIG") }
+            }
+            try body(tmp)
+        }
+
+        @Test func noopOnZeroByteFileLeavesFileUntouched() throws {
+            try withKubeconfigFile(contents: "") { path in
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+                let contents = try String(contentsOfFile: path.string, encoding: .utf8)
+                #expect(contents.isEmpty)
+            }
+        }
+
+        @Test func noopOnWhitespaceOnlyFileLeavesFileUntouched() throws {
+            try withKubeconfigFile(contents: "\n    \n") { path in
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+                let contents = try String(contentsOfFile: path.string, encoding: .utf8)
+                #expect(contents == "\n    \n")
+            }
+        }
+
+        @Test func noopOnUnparseableFileLeavesFileUntouched() throws {
+            try withKubeconfigFile(contents: "this: is: not: valid: yaml: [[[") { path in
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+                let contents = try String(contentsOfFile: path.string, encoding: .utf8)
+                #expect(contents == "this: is: not: valid: yaml: [[[")
+            }
         }
     }
 }
