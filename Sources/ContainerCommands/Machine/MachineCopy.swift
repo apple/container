@@ -31,15 +31,15 @@ extension Application {
         }
 
         static func parsePathRef(_ ref: String) throws -> PathRef {
-            let parts = ref.components(separatedBy: ":")
-            switch parts.count {
-            case 1:
+            guard let colonIndex = ref.firstIndex(of: ":") else {
                 return .local(ref)
-            case 2 where !parts[0].isEmpty && parts[1].starts(with: "/"):
-                return .machine(id: parts[0], path: parts[1])
-            default:
+            }
+            let id = String(ref[..<colonIndex])
+            let path = String(ref[ref.index(after: colonIndex)...])
+            guard !id.isEmpty && path.starts(with: "/") else {
                 throw ContainerizationError(.invalidArgument, message: "invalid path given: \(ref)")
             }
+            return .machine(id: id, path: path)
         }
 
         public init() {}
