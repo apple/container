@@ -194,7 +194,7 @@ public struct Builder: Sendable {
 
             let pairs = input.components(separatedBy: ",")
             for pair in pairs {
-                let parts = pair.components(separatedBy: "=")
+                let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                 guard parts.count == 2 else { continue }
 
                 let key = parts[0].trimmingCharacters(in: .whitespaces)
