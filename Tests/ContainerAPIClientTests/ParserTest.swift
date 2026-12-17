@@ -496,6 +496,16 @@ struct ParserTest {
     }
 
     @Test
+    func testMountEmptyDirectiveRejection() throws {
+        #expect(throws: ContainerizationError.self) {
+            _ = try Parser.mount("type=tmpfs,destination=/x,=")
+        }
+        #expect(throws: ContainerizationError.self) {
+            _ = try Parser.mount("=,type=tmpfs,destination=/x")
+        }
+    }
+
+    @Test
     func testMountTmpfsSourceRejection() throws {
         #expect(throws: ContainerizationError.self) {
             _ = try Parser.mount("type=tmpfs,source=tmpfs,target=/tmpfsmount1")
