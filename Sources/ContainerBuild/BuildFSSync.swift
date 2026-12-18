@@ -623,10 +623,6 @@ extension String {
     /// This does not remove or reject `..` components. A caller that joins the result to a
     /// directory has to check for them, as `BuildFSSync.relativePath(for:)` does.
     var cleanPathComponent: String {
-        let trimmed = self.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if let clean = trimmed.removingPercentEncoding {
-            return clean
-        }
-        return trimmed
+        self.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 }

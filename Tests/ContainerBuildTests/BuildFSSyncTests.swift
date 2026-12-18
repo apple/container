@@ -535,6 +535,40 @@ import Testing
         #expect(secretLeak == nil, "no entry for the external file should appear in walk() results: \(infos.map { $0.name })")
     }
 
+    // MARK: - File names that contain percent signs
+    //
+    // Package managers name patch files for scoped packages like
+    // `@scope%2Fpkg@1.0.0.patch`. The context must keep such names as they are
+    // on disk instead of percent-decoding them into a path separator.
+
+    @Test func testWalkJSONKeepsPercentSequencesInNames() async throws {
+        let patches = contextDir.appendingPathComponent("patches")
+        try fm.createDirectory(at: patches, withIntermediateDirectories: true)
+        try write("patch", to: patches.appendingPathComponent("@scope%2Fpkg@1.0.0.patch"))
+        try write("space", to: patches.appendingPathComponent("a%20b.txt"))
+
+        let fssync = try BuildFSSync(contextDir)
+        let names = try await walkJSON(fssync).map(\.name)
+
+        #expect(names.contains("patches/@scope%2Fpkg@1.0.0.patch"), "got \(names)")
+        #expect(names.contains("patches/a%20b.txt"), "got \(names)")
+        #expect(!names.contains { $0.hasPrefix("patches/@scope/") }, "got \(names)")
+        #expect(!names.contains("patches/a b.txt"), "got \(names)")
+    }
+
+    @Test func testReadServesFileWithPercentSequenceInName() async throws {
+        try write("patch", to: contextDir.appendingPathComponent("@scope%2Fpkg@1.0.0.patch"))
+
+        let fssync = try BuildFSSync(contextDir)
+        for source in [
+            "@scope%2Fpkg@1.0.0.patch",
+            contextDir.appendingPathComponent("@scope%2Fpkg@1.0.0.patch").path(percentEncoded: false),
+        ] {
+            let transfer = try await readResponse(fssync, source: source)
+            #expect(String(data: transfer.data, encoding: .utf8) == "patch", "source: \(source)")
+        }
+    }
+
     // MARK: - walk(): empty or omitted followpaths requests entire context
     //
     // BuildKit omits followpaths when a build step needs the whole context
