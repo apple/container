@@ -165,6 +165,64 @@ struct PacketFilterTest {
         }
     }
 
+    @Test(arguments: [
+        ("203.0.113.113", "::1"),
+        ("2001:db8::1", "127.0.0.1"),
+    ])
+    func testRedirectRuleRejectsMismatchedAddressFamilies(fromString: String, toString: String) throws {
+        try withTemporaryDirectory { tempPath in
+            let configPath = tempPath.appending("pf.conf")
+            let anchorPath = tempPath.appending("com.apple.container")
+            try Self.config.write(toFile: configPath.string, atomically: true, encoding: .utf8)
+            let pf = PacketFilter(configPath: configPath, anchorsPath: tempPath) { _ in 0 }
+            let from = try IPAddress(fromString)
+            let to = try IPAddress(toString)
+            let domain = try DNSName("example.test")
+
+            #expect {
+                try pf.createRedirectRule(from: from, to: to, domain: domain)
+            } throws: { error in
+                guard let error = error as? ContainerizationError else {
+                    return false
+                }
+                return error.code == .invalidArgument
+            }
+            #expect(!FileManager.default.fileExists(atPath: anchorPath.string))
+            #expect(try String(contentsOfFile: configPath.string, encoding: .utf8) == Self.config)
+
+            #expect {
+                try pf.removeRedirectRule(from: from, to: to, domain: domain)
+            } throws: { error in
+                guard let error = error as? ContainerizationError else {
+                    return false
+                }
+                return error.code == .invalidArgument
+            }
+        }
+    }
+
+    @Test
+    func testCreateRedirectRuleDeduplicatesExactLines() throws {
+        try withTemporaryDirectory { tempPath in
+            let configPath = tempPath.appending("pf.conf")
+            let anchorPath = tempPath.appending("com.apple.container")
+            try Self.config.write(toFile: configPath.string, atomically: true, encoding: .utf8)
+            let pf = PacketFilter(configPath: configPath, anchorsPath: tempPath) { _ in 0 }
+            let from = try IPAddress("203.0.113.113")
+            let to = try IPAddress("127.0.0.1")
+            let longerDomain = try DNSName("foo.test.bar")
+            let prefixDomain = try DNSName("foo.test")
+            let longerRule = "rdr inet from any to \(from) -> \(to) # \(longerDomain.pqdn)\n"
+            let prefixRule = "rdr inet from any to \(from) -> \(to) # \(prefixDomain.pqdn)\n"
+
+            try pf.createRedirectRule(from: from, to: to, domain: longerDomain)
+            try pf.createRedirectRule(from: from, to: to, domain: prefixDomain)
+            try pf.createRedirectRule(from: from, to: to, domain: prefixDomain)
+
+            #expect(try String(contentsOfFile: anchorPath.string, encoding: .utf8) == longerRule + prefixRule)
+        }
+    }
+
     private static let config = """
         # Preserve com.apple.container configuration owned by other services.
         scrub-anchor "com.apple/*"
