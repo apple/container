@@ -107,7 +107,6 @@ public struct Builder: Sendable {
     }
 
     // TODO
-    // - Symlinks in build context dir
     // - cache-to, cache-from
     // - output (other than the default OCI image output, e.g., local, tar, Docker)
     public func build(_ config: BuildConfig) async throws {

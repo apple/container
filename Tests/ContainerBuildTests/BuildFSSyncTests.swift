@@ -631,17 +631,19 @@ import Testing
         throw BuildFSSync.Error.buildTransferMissing
     }
 
-    /// The kind of error a request fails with, or nil if it succeeded. The kind is the
-    /// fully qualified error type and the case name, without the case's payload, which
-    /// holds paths. `String(describing:)` of a nested type is only `Error`, so it can't
-    /// tell the errors of different types apart.
+    /// The kind of error a request fails with, or nil if it succeeded. The kind has to
+    /// leave out the request path. The description of a `BuildFSSync.Error` includes it,
+    /// so that error is compared by case. `String(describing:)` of a nested error type
+    /// is only `Error`, so other errors are compared by their qualified type and message.
     private func failureKind(_ body: () async throws -> Void) async -> String? {
         do {
             try await body()
             return nil
+        } catch let error as BuildFSSync.Error {
+            if case .pathIsNotChild = error { return "BuildFSSync.Error.pathIsNotChild" }
+            return "BuildFSSync.Error"
         } catch {
-            let caseName = String(describing: error).prefix { $0 != "(" }
-            return "\(String(reflecting: type(of: error))).\(caseName)"
+            return "\(String(reflecting: type(of: error))): \(error)"
         }
     }
 
@@ -707,6 +709,42 @@ import Testing
             } catch is BuildFSSync.Error {
                 // expected
             }
+        }
+    }
+
+    /// An absolute source outside the context is taken to be relative to the context
+    /// root. A `..` in one is refused, not collapsed against the context root, because
+    /// it would then name a different path than the builder asked for.
+    @Test func testReadAndInfoRejectParentComponentsInAbsoluteSourceOutsideContext() async throws {
+        try write("hello", to: contextDir.appendingPathComponent("plain.txt"))
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in ["/a/b/../c", "/a/./../c", "/a/%2e%2e/c", "/a/..%2fc", "/../a/c"] {
+            do {
+                let transfer = try await readResponse(fssync, source: source)
+                Issue.record("read() should throw BuildFSSync.Error for \(source), but served \(transfer.data.count) bytes")
+            } catch is BuildFSSync.Error {
+                // expected
+            }
+            do {
+                _ = try await infoResponse(fssync, source: source)
+                Issue.record("info() should throw BuildFSSync.Error for \(source)")
+            } catch is BuildFSSync.Error {
+                // expected
+            }
+        }
+    }
+
+    /// A `..` that stays inside the context is still collapsed and served.
+    @Test func testReadServesSourcesWithParentComponentsInsideContext() async throws {
+        try write("hello", to: contextDir.appendingPathComponent("plain.txt"))
+        try fm.createDirectory(at: contextDir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        let root = contextDir.resolvingSymlinksInPath().path(percentEncoded: false)
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in ["sub/../plain.txt", root + "/sub/../plain.txt"] {
+            let transfer = try await readResponse(fssync, source: source)
+            #expect(String(data: transfer.data, encoding: .utf8) == "hello", "source: \(source)")
         }
     }
 
