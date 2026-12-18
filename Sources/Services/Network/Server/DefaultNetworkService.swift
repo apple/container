@@ -60,6 +60,8 @@ public actor DefaultNetworkService: NetworkService {
         hostname: String,
         macAddress: MACAddress?,
         aliases: [String],
+        ipv4Address: IPv4Address?,
+        ipv6Address: IPv6Address?,
         session: XPCServerSession
     ) async throws -> (attachment: Attachment, additionalData: XPCMessage?) {
         log.debug("enter", metadata: ["func": "\(#function)"])
@@ -79,19 +81,15 @@ public actor DefaultNetworkService: NetworkService {
         } catch {
             throw ContainerizationError(.invalidArgument, message: "invalid aliases for \(hostname): \(error)")
         }
-        let index = try await allocator.allocate(hostname: hostname, aliases: rules)
-        let ipv6Address = try status.ipv6Subnet
-            .map { try CIDRv6(macAddress.ipv6Address(network: $0.lower), prefix: $0.prefix) }
-        let ip = IPv4Address(index)
-        let attachment = Attachment(
-            network: network.id,
+        let v6 = try Self.ipv6Address(requested: ipv6Address, macAddress: macAddress, subnet: status.ipv6Subnet)
+        let index = try await allocator.allocate(
             hostname: hostname,
-            ipv4Address: try CIDRv4(ip, prefix: status.ipv4Subnet.prefix),
-            ipv4Gateway: status.ipv4Gateway,
-            ipv6Address: ipv6Address,
-            macAddress: macAddress,
-            variant: network.variant
+            aliases: rules,
+            index: ipv4Address?.value,
+            ipv6Address: v6,
+            ipv6Requested: ipv6Address != nil
         )
+        let attachment = try makeAttachment(hostname: hostname, index: index, macAddress: macAddress, ipv6Address: v6, status: status)
         log.info(
             "allocated attachment",
             metadata: [
@@ -147,7 +145,13 @@ public actor DefaultNetworkService: NetworkService {
             return nil
         }
 
-        let attachment = try makeAttachment(hostname: match.hostname, index: match.index, macAddress: macAddress, status: status)
+        let attachment = try makeAttachment(
+            hostname: match.hostname,
+            index: match.index,
+            macAddress: macAddress,
+            ipv6Address: match.ipv6Address,
+            status: status
+        )
         switch match.kind {
         case .hostname:
             return NetworkMatch(attachment: attachment, kind: .hostname)
@@ -158,18 +162,42 @@ public actor DefaultNetworkService: NetworkService {
         }
     }
 
-    private func makeAttachment(hostname: String, index: UInt32, macAddress: MACAddress, status: NetworkStatus) throws -> Attachment {
+    /// The IPv6 address for an attachment: the requested one, checked against the subnet, or else
+    /// the one derived from the MAC address. Nil when the network has no IPv6 subnet.
+    private static func ipv6Address(requested: IPv6Address?, macAddress: MACAddress, subnet: CIDRv6?) throws -> IPv6Address? {
+        guard let requested else {
+            return try subnet.map { try macAddress.ipv6Address(network: $0.lower) }
+        }
+        guard let subnet else {
+            throw ContainerizationError(.invalidArgument, message: "the network has no IPv6 subnet for \(requested)")
+        }
+        // Not the subnet address, the host's address (vmnet gives it the first one) or the last address.
+        guard subnet.contains(requested), requested != subnet.lower, requested.value != subnet.lower.value + 1, requested != subnet.upper
+        else {
+            throw ContainerizationError(.invalidArgument, message: "\(requested) is not a usable host address of \(subnet)")
+        }
+        return requested
+    }
+
+    private func makeAttachment(
+        hostname: String,
+        index: UInt32,
+        macAddress: MACAddress,
+        ipv6Address: IPv6Address?,
+        status: NetworkStatus
+    ) throws -> Attachment {
         let address = IPv4Address(index)
         let subnet = status.ipv4Subnet
         let ipv4Address = try CIDRv4(address, prefix: subnet.prefix)
-        let ipv6Address = try status.ipv6Subnet
-            .map { try CIDRv6(macAddress.ipv6Address(network: $0.lower), prefix: $0.prefix) }
+        let ipv6CIDR = try status.ipv6Subnet.flatMap { subnet in
+            try ipv6Address.map { try CIDRv6($0, prefix: subnet.prefix) }
+        }
         let attachment = Attachment(
             network: network.id,
             hostname: hostname,
             ipv4Address: ipv4Address,
             ipv4Gateway: status.ipv4Gateway,
-            ipv6Address: ipv6Address,
+            ipv6Address: ipv6CIDR,
             macAddress: macAddress,
             variant: network.variant
         )

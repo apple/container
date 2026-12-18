@@ -20,6 +20,8 @@ public enum NetworkKeys: String {
     case attachment
     case baseLabelCount
     case hostname
+    case ipv4Address
+    case ipv6Address
     case macAddress
     case matchKind
     case name
