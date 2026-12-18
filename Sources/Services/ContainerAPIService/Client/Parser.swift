@@ -459,7 +459,10 @@ public struct Parser {
         var directives = defaultDirectives
         for part in parts {
             let keyVal = part.split(separator: "=", maxSplits: 2)
-            var key = String(keyVal[0])
+            guard let first = keyVal.first else {
+                throw ContainerizationError(.invalidArgument, message: "invalid directive format \(part) in \(mount)")
+            }
+            var key = String(first)
             var skipValue = false
             switch key {
             case "type", "size", "mode":
