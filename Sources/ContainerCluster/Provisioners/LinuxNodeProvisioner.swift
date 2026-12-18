@@ -314,7 +314,7 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         }
     }
 
-    /// Re-applies the settings that a VM restart clears.
+    /// Re-applies the settings that a VM restart clears. Safe to run on a node that already has them.
     public func reapplyNetworkSettings(log: Logger) async throws {
         log.info("Re-applying network settings", metadata: ["node": "\(name)"])
         let result = try await ClusterHelper.execCapture(
@@ -381,7 +381,7 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
         """
     }
 
-    /// Kernel settings and iptables rules that do not survive a VM restart.
+    /// Kernel settings and iptables rules that do not survive a VM restart. Safe to run more than once.
     private static var nodeNetworkScript: String {
         """
         sysctl -w net.ipv4.ip_forward=1                 2>/dev/null || true

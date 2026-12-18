@@ -67,7 +67,7 @@ public protocol NodeProvisioner: Sendable {
     /// Maps `host` to `address` in the node's /etc/hosts.
     func setControlPlaneHost(host: String, address: String, log: Logger) async throws
 
-    /// Re-applies the node settings that a restart clears.
+    /// Re-applies the node settings that a restart clears. Safe to run more than once.
     func reapplyNetworkSettings(log: Logger) async throws
 
     /// Poll until the node is registered and Ready in the cluster.

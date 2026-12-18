@@ -21,9 +21,10 @@ import ContainerizationError
 import Foundation
 import Logging
 
-private struct StartedWorker: Sendable {
+/// A worker and the time its start or setup began.
+private struct PreparedWorker: Sendable {
     let provisioner: any NodeProvisioner
-    let start: Date
+    let since: Date
 }
 
 extension ClusterBootstrapper {
@@ -56,7 +57,9 @@ extension ClusterBootstrapper {
         )
     }
 
-    /// Starts the stopped nodes of an existing cluster, waits for it to be ready and refreshes its kubeconfig.
+    /// Starts the stopped nodes of an existing cluster, re-applies node setup on the running ones,
+    /// waits for the cluster to be ready and refreshes its kubeconfig.
+    /// On failure, stops the nodes it started before re-throwing.
     ///
     /// - Parameters:
     ///   - configuration: The stored configuration of the cluster.
@@ -71,9 +74,8 @@ extension ClusterBootstrapper {
             filters: ContainerListFilters().withPlugin(ClusterHelper.pluginName))
         let toStart = try ClusterHelper.nodesToStart(configuration: configuration, snapshots: snapshots)
 
-        let controlPlaneStarted = toStart.contains(name)
         let restartNames = ClusterHelper.workersToRestart(
-            configuration: configuration, snapshots: snapshots, controlPlaneStarting: controlPlaneStarted)
+            configuration: configuration, snapshots: snapshots, controlPlaneStarting: toStart.contains(name))
         let startNames = toStart + restartNames
 
         try ClusterHelper.checkNodeStartPrerequisites(
@@ -87,69 +89,14 @@ extension ClusterBootstrapper {
                 opts: ContainerStopOptions(timeoutInSeconds: ClusterHelper.nodeStopTimeoutSeconds, signal: nil))
         }
 
-        let workersToStart = workers.filter { startNames.contains($0.name) }
-
-        if controlPlaneStarted {
-            progress("Starting control plane")
-            let controlPlaneStart = Date()
-            try await ClusterHelper.startNode(id: name, client: client)
-            try await ClusterHelper.waitForNodeBooted(containerId: name, client: client, log: log)
-            try await controlPlane.reapplyNetworkSettings(log: log)
-            try await ClusterHelper.waitForAPIServer(containerId: name, client: client, log: log)
-            try await ClusterHelper.waitForNodeLease(
-                nodeName: name, clusterName: name, since: controlPlaneStart, client: client, log: log)
-        } else {
-            try await ClusterHelper.waitForAPIServer(containerId: name, client: client, log: log)
-        }
-
-        var startedWorkers: [StartedWorker] = []
-        if !workersToStart.isEmpty {
-            let controlPlaneAddress = try await controlPlane.address(log: log)
-            let clusterName = name
-            startedWorkers = try await withThrowingTaskGroup(of: StartedWorker.self) { group in
-                for worker in workersToStart {
-                    progress("Starting worker \(worker.name)")
-                    group.addTask {
-                        let workerStart = Date()
-                        try await ClusterHelper.startNode(id: worker.name, client: client)
-                        try await ClusterHelper.waitForNodeBooted(containerId: worker.name, client: client, log: log)
-                        try await worker.reapplyNetworkSettings(log: log)
-                        if configuration.fqdn == nil {
-                            try await worker.setControlPlaneHost(host: clusterName, address: controlPlaneAddress, log: log)
-                        }
-                        return StartedWorker(provisioner: worker, start: workerStart)
-                    }
-                }
-                var results: [StartedWorker] = []
-                for try await result in group {
-                    results.append(result)
-                }
-                return results
-            }
-        }
-
-        for worker in startedWorkers {
-            try await ClusterHelper.waitForNodeLease(
-                nodeName: worker.provisioner.name, clusterName: name, since: worker.start, client: client, log: log)
-            if ClusterHelper.skipsCNI(cni: configuration.cni) {
-                try await worker.provisioner.waitForRegistered(log: log)
-            } else {
-                try await worker.provisioner.waitForReady(log: log)
-            }
-        }
-
-        progress("Waiting for cluster to be ready")
-        if ClusterHelper.skipsCNI(cni: configuration.cni) {
-            try await ClusterHelper.waitForAPIServer(containerId: name, client: client, log: log)
-        } else {
-            try await ClusterHelper.waitForReady(containerId: name, client: client, log: log)
-            let currentAddress = try await controlPlane.address(log: log)
-            try await ClusterHelper.waitForClusterDNS(
-                clusterName: name, controlPlaneAddress: currentAddress, client: client, log: log)
-            if ClusterHelper.usesDefaultCNI(cni: configuration.cni) && configuration.nodes.count > 1 {
-                try await ClusterHelper.waitForPodNetworkRoutes(
-                    clusterName: name, expectedNodeCount: configuration.nodes.count, client: client, log: log)
-            }
+        do {
+            try await startNodes(
+                configuration: configuration, startNames: startNames, client: client, progress: progress, log: log)
+            progress("Waiting for cluster to be ready")
+            try await waitForStartedCluster(configuration: configuration, client: client, log: log)
+        } catch {
+            await stopNodes(names: startNames, client: client, log: log)
+            throw error
         }
 
         progress("Writing kubeconfig")
@@ -161,6 +108,99 @@ extension ClusterBootstrapper {
         } catch {
             log.warning("failed to write kubeconfig", metadata: ["name": "\(name)", "error": "\(error)"])
             log.info("cluster is running; use 'container cluster write-config --name \(name)' to write the kubeconfig")
+        }
+    }
+
+    /// Boots the nodes in `startNames` and re-applies node setup on every other node, then waits for each
+    /// node's kubelet to report to the API server.
+    private func startNodes(
+        configuration: ClusterConfiguration, startNames: [String], client: ContainerClient,
+        progress: @Sendable (String) -> Void, log: Logger
+    ) async throws {
+        if startNames.contains(name) {
+            progress("Starting control plane")
+            let controlPlaneStart = Date()
+            try await ClusterHelper.startNode(id: name, client: client)
+            try await ClusterHelper.waitForNodeBooted(containerId: name, client: client, log: log)
+            try await controlPlane.reapplyNetworkSettings(log: log)
+            try await ClusterHelper.waitForAPIServer(containerId: name, client: client, log: log)
+            try await ClusterHelper.waitForNodeLease(
+                nodeName: name, clusterName: name, since: controlPlaneStart, client: client, log: log)
+        } else {
+            try await ClusterHelper.waitForNodeBooted(containerId: name, client: client, log: log)
+            try await controlPlane.reapplyNetworkSettings(log: log)
+            try await ClusterHelper.waitForAPIServer(containerId: name, client: client, log: log)
+        }
+
+        if workers.isEmpty {
+            return
+        }
+        let controlPlaneAddress = try await controlPlane.address(log: log)
+        let clusterName = name
+        let preparedWorkers = try await withThrowingTaskGroup(of: PreparedWorker.self) { group in
+            for worker in workers {
+                let starting = startNames.contains(worker.name)
+                if starting {
+                    progress("Starting worker \(worker.name)")
+                }
+                group.addTask {
+                    let since = Date()
+                    if starting {
+                        try await ClusterHelper.startNode(id: worker.name, client: client)
+                    }
+                    try await ClusterHelper.waitForNodeBooted(containerId: worker.name, client: client, log: log)
+                    try await worker.reapplyNetworkSettings(log: log)
+                    if configuration.fqdn == nil {
+                        try await worker.setControlPlaneHost(host: clusterName, address: controlPlaneAddress, log: log)
+                    }
+                    return PreparedWorker(provisioner: worker, since: since)
+                }
+            }
+            var results: [PreparedWorker] = []
+            for try await result in group {
+                results.append(result)
+            }
+            return results
+        }
+
+        for worker in preparedWorkers {
+            try await ClusterHelper.waitForNodeLease(
+                nodeName: worker.provisioner.name, clusterName: name, since: worker.since, client: client, log: log)
+            if ClusterHelper.skipsCNI(cni: configuration.cni) {
+                try await worker.provisioner.waitForRegistered(log: log)
+            } else {
+                try await worker.provisioner.waitForReady(log: log)
+            }
+        }
+    }
+
+    /// Waits for the API server and, when a CNI is installed, for node readiness, cluster DNS and pod network routes.
+    private func waitForStartedCluster(configuration: ClusterConfiguration, client: ContainerClient, log: Logger) async throws {
+        if ClusterHelper.skipsCNI(cni: configuration.cni) {
+            try await ClusterHelper.waitForAPIServer(containerId: name, client: client, log: log)
+            return
+        }
+        try await ClusterHelper.waitForReady(containerId: name, client: client, log: log)
+        let currentAddress = try await controlPlane.address(log: log)
+        try await ClusterHelper.waitForClusterDNS(
+            clusterName: name, controlPlaneAddress: currentAddress, client: client, log: log)
+        if ClusterHelper.usesDefaultCNI(cni: configuration.cni) && configuration.nodes.count > 1 {
+            try await ClusterHelper.waitForPodNetworkRoutes(
+                clusterName: name, expectedNodeCount: configuration.nodes.count, client: client, log: log)
+        }
+    }
+
+    /// Stops the named nodes, logging each failure.
+    private func stopNodes(names: [String], client: ContainerClient, log: Logger) async {
+        for nodeName in names {
+            log.warning("Stopping node after a failed start", metadata: ["node": "\(nodeName)"])
+            do {
+                try await client.stop(
+                    id: nodeName,
+                    opts: ContainerStopOptions(timeoutInSeconds: ClusterHelper.nodeStopTimeoutSeconds, signal: nil))
+            } catch {
+                log.error("failed to stop node", metadata: ["node": "\(nodeName)", "error": "\(error)"])
+            }
         }
     }
 }

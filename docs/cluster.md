@@ -246,7 +246,9 @@ On multi-node clusters that use the default CNI, `start` also waits until every 
 
 For clusters created without a DNS domain, `start` also restarts workers that are still running when the control plane is stopped, so they pick up the control plane's new address.
 
-If `start` fails part-way, run `container cluster stop --name my-cluster`, then `container cluster start --name my-cluster`.
+On a running cluster, `start` re-applies node setup to every node and waits until the cluster is ready, without restarting any node.
+
+If `start` fails, it stops the nodes it started. Run `container cluster start --name my-cluster` again.
 
 Clusters created without a `controlPlaneEndpoint` (before the stable-endpoint change) cannot restart multi-node. Delete and re-create them.
 

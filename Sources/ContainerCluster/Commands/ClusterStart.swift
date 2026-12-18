@@ -41,11 +41,6 @@ public struct ClusterStart: AsyncParsableCommand {
         let log = Logger(label: ClusterHelper.pluginName)
 
         let cluster = try await ClusterClient().get(name: name)
-        if cluster.status.state == .running {
-            print(name)
-            return
-        }
-
         let configuration = cluster.configuration
         let containerSystemConfig: ContainerSystemConfig = try await ClientHealthCheck.loadContainerSystemConfig()
 
