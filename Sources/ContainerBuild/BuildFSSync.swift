@@ -181,16 +181,24 @@ actor BuildFSSync: BuildPipelineHandler {
     ///
     /// Absolute sources inside the context are made relative to it; other
     /// absolute sources are taken to be relative to the context root, as the
-    /// shim sometimes sends them. `..` is collapsed lexically and a result
-    /// that leaves the context is rejected. This is only normalisation: the
-    /// real confinement is done by the descriptor walk.
+    /// shim sometimes sends them. `..` is collapsed lexically in a relative
+    /// source or an absolute source inside the context, and a result that
+    /// leaves the context is rejected. An absolute source outside the context
+    /// that contains `..` is rejected too, because the `..` would otherwise
+    /// resolve against the context root, not the path the builder named. This
+    /// is only normalisation: the real confinement is done by the descriptor
+    /// walk.
     private func relativePath(for source: String) throws -> FilePath {
         if source.hasPrefix("/") {
             let url = URL(fileURLWithPath: source).standardizedFileURL
             if let relative = try? url.relativeChildPath(to: self.contextDir) {
                 return FilePath(relative)
             }
-            let fallback = self.contextDir.appending(components: source.cleanPathComponent).standardizedFileURL
+            let remapped = source.cleanPathComponent
+            guard !remapped.split(separator: "/").contains("..") else {
+                throw Error.pathIsNotChild(source, self.contextDir.cleanPath)
+            }
+            let fallback = self.contextDir.appending(components: remapped).standardizedFileURL
             return FilePath(try fallback.relativeChildPath(to: self.contextDir))
         }
         let url = self.contextDir.appendingPathComponent(source).standardizedFileURL
@@ -610,6 +618,10 @@ extension Date {
 }
 
 extension String {
+    /// The string without leading and trailing `/`, and with percent-encoding decoded.
+    ///
+    /// This does not remove or reject `..` components. A caller that joins the result to a
+    /// directory has to check for them, as `BuildFSSync.relativePath(for:)` does.
     var cleanPathComponent: String {
         let trimmed = self.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if let clean = trimmed.removingPercentEncoding {

@@ -581,6 +581,193 @@ import Testing
         #expect(fileInfos.contains { $0.name == "a.txt" }, "a.txt should be included when followpaths metadata is omitted")
         #expect(fileInfos.contains { $0.name == "b.txt" }, "b.txt should be included when followpaths metadata is omitted")
     }
+
+    // MARK: - read() and info(): absolute and parent-traversal request strings
+    //
+    // The builder chooses `source`, so the string is untrusted. The symlink
+    // tests above cover GHSA-2v2q-4q35-h585 and GHSA-fqxg-rrf3-358v. The tests
+    // below cover the other shapes that reports keep raising: an absolute host
+    // path, `..` components, and the percent-encoded spellings of both.
+    //
+    // For every one of these strings the handler must refuse the request or
+    // resolve it beneath the context root. It must never serve or describe a
+    // file outside the context. An absolute source outside the context is, by
+    // design, taken to be relative to the context root (see `relativePath(for:)`),
+    // so the tests don't require a refusal for those.
+
+    /// Request strings that name `outside/<file>` through an absolute path.
+    private func absoluteSources(naming file: String) -> [String] {
+        let target = outsideDir.resolvingSymlinksInPath().appendingPathComponent(file).path(percentEncoded: false)
+        return [
+            target,
+            "/" + target,
+            "//" + target,
+            "file://" + target,
+            contextDir.resolvingSymlinksInPath().path(percentEncoded: false) + "/../outside/" + file,
+        ]
+    }
+
+    /// Request strings that reach `outside/<file>` by leaving the context with `..`.
+    /// The handler must refuse each one with a `BuildFSSync.Error`.
+    private func traversalSources(naming file: String) -> [String] {
+        [
+            "../outside/\(file)",
+            "./../outside/\(file)",
+            "sub/../../outside/\(file)",
+            "/../outside/\(file)",
+            "%2e%2e/outside/\(file)",
+            "..%2foutside%2f\(file)",
+            "%2e%2e%2foutside%2f\(file)",
+        ]
+    }
+
+    private func infoResponse(_ fssync: BuildFSSync, source: String) async throws -> BuildTransfer {
+        var continuation: AsyncStream<ClientStream>.Continuation!
+        let stream = AsyncStream<ClientStream> { continuation = $0 }
+        defer { continuation.finish() }
+        try await fssync.info(continuation, readPacket(source: source), "build-0")
+        continuation.finish()
+        for await packet in stream { return packet.buildTransfer }
+        throw BuildFSSync.Error.buildTransferMissing
+    }
+
+    /// The kind of error a request fails with, or nil if it succeeded. The kind has to
+    /// leave out the request path. The description of a `BuildFSSync.Error` includes it,
+    /// so that error is compared by case. `String(describing:)` of a nested error type
+    /// is only `Error`, so other errors are compared by their qualified type and message.
+    private func failureKind(_ body: () async throws -> Void) async -> String? {
+        do {
+            try await body()
+            return nil
+        } catch let error as BuildFSSync.Error {
+            if case .pathIsNotChild = error { return "BuildFSSync.Error.pathIsNotChild" }
+            return "BuildFSSync.Error"
+        } catch {
+            return "\(String(reflecting: type(of: error))): \(error)"
+        }
+    }
+
+    @Test func testReadNeverServesHostFileNamedByAbsoluteSource() async throws {
+        try write("supersecret", to: outsideDir.appendingPathComponent("secret.txt"))
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in absoluteSources(naming: "secret.txt") {
+            if let transfer = try? await readResponse(fssync, source: source) {
+                #expect(String(data: transfer.data, encoding: .utf8) != "supersecret", "source: \(source)")
+            }
+        }
+    }
+
+    @Test func testReadRejectsParentTraversal() async throws {
+        try write("supersecret", to: outsideDir.appendingPathComponent("secret.txt"))
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in traversalSources(naming: "secret.txt") {
+            do {
+                let transfer = try await readResponse(fssync, source: source)
+                Issue.record("read() should throw BuildFSSync.Error for \(source), but served \(transfer.data.count) bytes")
+            } catch is BuildFSSync.Error {
+                // expected
+            }
+        }
+    }
+
+    @Test func testReadResolvesAbsoluteSourceOutsideContextBeneathContext() async throws {
+        let secret = outsideDir.resolvingSymlinksInPath().appendingPathComponent("secret.txt")
+        try write("supersecret", to: secret)
+
+        // A file at <context>/<absolute path of the secret> is what the request resolves to.
+        let absolute = secret.path(percentEncoded: false)
+        let decoy = contextDir.resolvingSymlinksInPath().appendingPathComponent(String(absolute.dropFirst()))
+        try fm.createDirectory(at: decoy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write("decoy", to: decoy)
+
+        let transfer = try await readResponse(try BuildFSSync(contextDir), source: absolute)
+        #expect(String(data: transfer.data, encoding: .utf8) == "decoy")
+    }
+
+    @Test func testInfoNeverDescribesHostFileNamedByAbsoluteSource() async throws {
+        let size = 12345
+        try Data(repeating: 0x41, count: size).write(to: outsideDir.appendingPathComponent("big.bin"))
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in absoluteSources(naming: "big.bin") {
+            if let transfer = try? await infoResponse(fssync, source: source) {
+                #expect(transfer.metadata["size"] != String(size), "source: \(source)")
+            }
+        }
+    }
+
+    @Test func testInfoRejectsParentTraversal() async throws {
+        try Data(repeating: 0x41, count: 12345).write(to: outsideDir.appendingPathComponent("big.bin"))
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in traversalSources(naming: "big.bin") {
+            do {
+                let transfer = try await infoResponse(fssync, source: source)
+                Issue.record("info() should throw BuildFSSync.Error for \(source), but described a file of size \(transfer.metadata["size"] ?? "?")")
+            } catch is BuildFSSync.Error {
+                // expected
+            }
+        }
+    }
+
+    /// An absolute source outside the context is taken to be relative to the context
+    /// root. A `..` in one is refused, not collapsed against the context root, because
+    /// it would then name a different path than the builder asked for.
+    @Test func testReadAndInfoRejectParentComponentsInAbsoluteSourceOutsideContext() async throws {
+        try write("hello", to: contextDir.appendingPathComponent("plain.txt"))
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in ["/a/b/../c", "/a/./../c", "/a/%2e%2e/c", "/a/..%2fc", "/../a/c"] {
+            do {
+                let transfer = try await readResponse(fssync, source: source)
+                Issue.record("read() should throw BuildFSSync.Error for \(source), but served \(transfer.data.count) bytes")
+            } catch is BuildFSSync.Error {
+                // expected
+            }
+            do {
+                _ = try await infoResponse(fssync, source: source)
+                Issue.record("info() should throw BuildFSSync.Error for \(source)")
+            } catch is BuildFSSync.Error {
+                // expected
+            }
+        }
+    }
+
+    /// A `..` that stays inside the context is still collapsed and served.
+    @Test func testReadServesSourcesWithParentComponentsInsideContext() async throws {
+        try write("hello", to: contextDir.appendingPathComponent("plain.txt"))
+        try fm.createDirectory(at: contextDir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        let root = contextDir.resolvingSymlinksInPath().path(percentEncoded: false)
+        let fssync = try BuildFSSync(contextDir)
+
+        for source in ["sub/../plain.txt", root + "/sub/../plain.txt"] {
+            let transfer = try await readResponse(fssync, source: source)
+            #expect(String(data: transfer.data, encoding: .utf8) == "hello", "source: \(source)")
+        }
+    }
+
+    /// A request for an absolute host path must fail the same way whether or not
+    /// that path exists. Otherwise a builder can use the difference to probe the
+    /// host's filesystem. Before the descriptor-relative rewrite, a path that
+    /// existed outside the context failed differently from one that didn't.
+    @Test func testAbsoluteSourceOutcomeDoesNotRevealWhetherHostPathExists() async throws {
+        try write("supersecret", to: outsideDir.appendingPathComponent("secret.txt"))
+        let fssync = try BuildFSSync(contextDir)
+        let present = absoluteSources(naming: "secret.txt")
+        let absent = absoluteSources(naming: "missing.txt")
+
+        for (existing, missing) in zip(present, absent) {
+            let readPresent = await failureKind { _ = try await self.readResponse(fssync, source: existing) }
+            let readAbsent = await failureKind { _ = try await self.readResponse(fssync, source: missing) }
+            #expect(readPresent == readAbsent, "read(): \(existing) vs \(missing)")
+
+            let infoPresent = await failureKind { _ = try await self.infoResponse(fssync, source: existing) }
+            let infoAbsent = await failureKind { _ = try await self.infoResponse(fssync, source: missing) }
+            #expect(infoPresent == infoAbsent, "info(): \(existing) vs \(missing)")
+        }
+    }
 }
 
 private final class ManagedAtomicFlag: @unchecked Sendable {
