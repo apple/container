@@ -1223,4 +1223,13 @@ struct ProgressBarTests {
         #expect(config.outputMode != .color)
         #expect(config.outputMode == .ansi)
     }
+
+    @Test func formattedSizeSpeedDoesNotTrapOnEdgeCases() {
+        let future = DispatchTime(uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds + 10_000_000_000)
+        #expect(Int64(1024).formattedSizeSpeed(from: future) == "0 B/s")
+
+        let justBefore = DispatchTime(uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds - 1)
+        let extreme = Int64.max.formattedSizeSpeed(from: justBefore)
+        #expect(extreme.hasSuffix("/s"))
+    }
 }
