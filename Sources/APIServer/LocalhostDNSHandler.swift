@@ -86,7 +86,8 @@ actor LocalhostDNSHandler: DNSHandler {
             if let ip = dns[key] {
                 record = HostRecord<IPv4Address>(name: question.name, ttl: ttl, ip: ip)
             }
-        case ResourceRecordType.host6:
+        default:
+            // NODATA for AAAA and other record types if the name exists, else nil (NXDOMAIN).
             guard dns[key] != nil else {
                 return nil
             }
@@ -94,14 +95,6 @@ actor LocalhostDNSHandler: DNSHandler {
                 id: query.id,
                 type: .response,
                 returnCode: .noError,
-                questions: query.questions,
-                answers: []
-            )
-        default:
-            return Message(
-                id: query.id,
-                type: .response,
-                returnCode: .notImplemented,
                 questions: query.questions,
                 answers: []
             )

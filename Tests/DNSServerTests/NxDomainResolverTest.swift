@@ -19,7 +19,7 @@ import Testing
 @testable import DNSServer
 
 struct NxDomainResolverTest {
-    @Test func testUnsupportedQuestionType() async throws {
+    @Test func testHostNotPresentForOtherQuestionType() async throws {
         let handler: NxDomainResolver = NxDomainResolver()
 
         let query = Message(
@@ -31,7 +31,7 @@ struct NxDomainResolverTest {
 
         let response = try await handler.answer(query: query)
 
-        #expect(.notImplemented == response?.returnCode)
+        #expect(.nonExistentDomain == response?.returnCode)
         #expect(1 == response?.id)
         #expect(.response == response?.type)
         #expect(1 == response?.questions.count)

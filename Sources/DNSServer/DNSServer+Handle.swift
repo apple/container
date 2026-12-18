@@ -54,22 +54,7 @@ extension DNSServer {
             self.log?.debug("processing query: \(query.questions)")
 
             self.log?.debug("awaiting processing")
-            var response =
-                try await handler.answer(query: query)
-                ?? Message(
-                    id: query.id,
-                    type: .response,
-                    returnCode: .notImplemented,
-                    questions: query.questions,
-                    answers: []
-                )
-
-            // Only set NXDOMAIN if handler didn't explicitly set noError (NODATA response).
-            // This preserves NODATA responses for AAAA queries when A record exists,
-            // which prevents musl libc from treating empty AAAA as "domain doesn't exist".
-            if response.answers.isEmpty && response.returnCode != .noError {
-                response.returnCode = .nonExistentDomain
-            }
+            let response = try await self.response(to: query)
 
             self.log?.debug("serializing response")
             responseData = try response.serialize()
@@ -118,5 +103,18 @@ extension DNSServer {
 
         self.log?.debug("processing done")
 
+    }
+
+    /// Returns the handler's response as is, so that its return code reaches the
+    /// client, or NXDOMAIN if no handler answered.
+    func response(to query: Message) async throws -> Message {
+        try await handler.answer(query: query)
+            ?? Message(
+                id: query.id,
+                type: .response,
+                returnCode: .nonExistentDomain,
+                questions: query.questions,
+                answers: []
+            )
     }
 }

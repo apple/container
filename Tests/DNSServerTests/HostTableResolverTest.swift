@@ -44,7 +44,7 @@ struct HostTableResolverTest {
 
         let response = try await handler.answer(query: query)
 
-        #expect(.notImplemented == response?.returnCode)
+        #expect(.noError == response?.returnCode)
         #expect(1 == response?.id)
         #expect(.response == response?.type)
         #expect(1 == response?.questions.count)
