@@ -29,11 +29,22 @@ import vmnet
 @available(macOS 26, *)
 public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
     private struct State {
+        var starting = false
         var status: NetworkStatus?
         var network: vmnet_network_ref?
+        /// Pins the kernel bridge for the helper's lifetime; see `startAnchorInterface`.
+        var anchor: Anchor?
     }
 
-    private struct NetworkInfo {
+    // vmnet objects are thread-safe OS objects, but not marked Sendable.
+    private struct Anchor: @unchecked Sendable {
+        let interface: interface_ref
+        /// vmnet does not retain this, and dispatches the start completion onto it after
+        /// `vmnet_interface_start_with_network` has returned.
+        let queue: DispatchQueue
+    }
+
+    private struct NetworkInfo: @unchecked Sendable {
         let network: vmnet_network_ref
         let ipv4Subnet: CIDRv4
         let ipv4Gateway: IPv4Address
@@ -43,6 +54,10 @@ public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
     private let configuration: NetworkConfiguration
     private let stateMutex: Mutex<State>
     private let log: Logger
+
+    // A stuck InternetSharing never completes a start or stop. launchd allows 20 s to exit.
+    private static let startTimeout: Duration = .seconds(5)
+    private static let stopTimeout: Duration = .seconds(3)
 
     /// Configure a bridge network that allows external system access using
     /// network address translation.
@@ -77,19 +92,113 @@ public final class ReservedVmnetNetwork: ContainerNetworkServer.Network {
 
     public func start() async throws {
         try stateMutex.withLock { state in
-            guard state.status == nil else {
+            guard state.status == nil, !state.starting else {
                 throw ContainerizationError(.invalidArgument, message: "cannot start network \(configuration.id): already started")
             }
+            state.starting = true
+        }
 
+        do {
             let networkInfo = try startNetwork(configuration: configuration, log: log)
-
-            state.status = NetworkStatus(
+            let anchor = try await Self.startAnchorInterface(network: networkInfo.network, id: configuration.id, log: log)
+            let status = NetworkStatus(
                 ipv4Subnet: networkInfo.ipv4Subnet,
                 ipv4Gateway: networkInfo.ipv4Gateway,
                 ipv6Subnet: networkInfo.ipv6Subnet
             )
-            state.network = networkInfo.network
+            stateMutex.withLock { state in
+                state.status = status
+                state.network = networkInfo.network
+                state.anchor = anchor
+            }
+        } catch {
+            stateMutex.withLock { $0.starting = false }
+            throw error
         }
+    }
+
+    /// Stop the anchor, releasing the network object vmnet retains on its behalf.
+    ///
+    /// Exiting with the anchor still started strands the network's subnet: InternetSharing does not
+    /// reclaim one whose client died holding a live interface, and after 64 of them every
+    /// `vmnet_network_create` on the host fails with `VMNET_FAILURE` until reboot.
+    ///
+    /// Call after `start()` returns.
+    public func stop() async {
+        let anchor = stateMutex.withLock { state -> Anchor? in
+            defer { state.anchor = nil }
+            return state.anchor
+        }
+        if let anchor {
+            await Self.stopAnchorInterface(anchor, id: configuration.id, log: log)
+        }
+    }
+
+    /// Start one interface on the network and hold it until `stop()`, so the bridge ifnet and its
+    /// gateway exist for as long as the network does.
+    ///
+    /// Without it the bridge is destroyed when the last interface detaches. Its unit number can then
+    /// be reassigned to a sibling network, and that network's later teardown destroys the recycled
+    /// ifnet out from under our live attachments, which presents as a network that is up but has
+    /// silently lost all egress. Holding a reference removes the window entirely.
+    private static func startAnchorInterface(network: vmnet_network_ref, id: String, log: Logger) async throws -> Anchor {
+        let description = xpc_dictionary_create(nil, nil, 0)
+        xpc_dictionary_set_bool(description, vmnet_allocate_mac_address_key, true)
+
+        let queue = DispatchQueue(label: "com.apple.container.vmnet.anchor.\(id)")
+        let started = VmnetCompletion()
+        guard
+            // The handlers capture `queue`: vmnet doesn't retain it, and may call back after a timeout.
+            let interface = vmnet_interface_start_with_network(
+                network, description, queue,
+                { [queue] status, _ in
+                    _ = queue
+                    started.complete(status)
+                })
+        else {
+            throw ContainerizationError(.unsupported, message: "failed to start anchor interface for network \(id)")
+        }
+        let anchor = Anchor(interface: interface, queue: queue)
+
+        switch await started.wait(timeout: startTimeout) {
+        case .VMNET_SUCCESS:
+            return anchor
+        case nil:
+            // Still pending: stop it so a late start can't strand the subnet, and once more if
+            // the stop isn't confirmed and the start completes after all.
+            if await !stopAnchorInterface(anchor, id: id, log: log),
+                await started.wait(timeout: stopTimeout) == .VMNET_SUCCESS
+            {
+                await stopAnchorInterface(anchor, id: id, log: log)
+            }
+            throw ContainerizationError(.timeout, message: "anchor interface for network \(id) did not start within \(startTimeout)")
+        case .some(let status):
+            throw ContainerizationError(.unsupported, message: "failed to start anchor interface for network \(id): \(status)")
+        }
+    }
+
+    /// Returns whether vmnet confirmed the stop.
+    @discardableResult
+    private static func stopAnchorInterface(_ anchor: Anchor, id: String, log: Logger) async -> Bool {
+        // vmnet calls the handler only when the call itself succeeds.
+        let stopped = VmnetCompletion()
+        let status = vmnet_stop_interface(anchor.interface, anchor.queue) { [queue = anchor.queue] status in
+            _ = queue
+            stopped.complete(status)
+        }
+        guard status == .VMNET_SUCCESS else {
+            log.error("failed to schedule anchor interface stop", metadata: ["id": "\(id)", "status": "\(status)"])
+            return false
+        }
+        switch await stopped.wait(timeout: stopTimeout) {
+        case .VMNET_SUCCESS:
+            return true
+        case nil:
+            log.error("anchor interface did not stop in time", metadata: ["id": "\(id)", "timeout": "\(stopTimeout)"])
+        case .some(let status):
+            log.error("anchor interface failed to stop", metadata: ["id": "\(id)", "status": "\(status)"])
+        }
+        return false
     }
 
     private static func serialize_network_ref(ref: vmnet_network_ref) throws -> XPCMessage {
