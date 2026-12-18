@@ -316,6 +316,16 @@ let package = Package(
             path: "Sources/Services/ContainerAPIService/Server"
         ),
         .testTarget(
+            name: "MachineAPIServiceTests",
+            dependencies: [
+                .product(name: "Containerization", package: "containerization"),
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "SystemPackage", package: "swift-system"),
+                "ContainerTestSupport",
+                "MachineAPIService",
+            ]
+        ),
+        .testTarget(
             name: "ContainerAPIServiceTests",
             dependencies: [
                 .product(name: "Containerization", package: "containerization"),
