@@ -211,9 +211,7 @@ public struct Utility {
         config.mounts = resolvedMounts
 
         if let shmSizeStr = management.shmSize {
-            let measurement = try Measurement.parse(parsing: shmSizeStr)
-            let bytes = measurement.converted(to: .bytes)
-            config.shmSize = UInt64(bytes.value)
+            config.shmSize = try Parser.shmSize(shmSizeStr)
         }
 
         config.virtualization = management.virtualization

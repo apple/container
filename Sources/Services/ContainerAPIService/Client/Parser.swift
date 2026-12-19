@@ -169,6 +169,19 @@ public struct Parser {
         return bytes
     }
 
+    /// Parses a `--shm-size` value such as `64m` into a number of bytes.
+    ///
+    /// - Throws: `.invalidArgument` if the size is larger than a `UInt64` can hold.
+    public static func shmSize(_ size: String) throws -> UInt64 {
+        let bytes = try Measurement.parse(parsing: size).converted(to: .bytes).value
+        // `UInt64(_: Double)` traps outside its range. `Double(UInt64.max)` rounds up to 2^64,
+        // so the strict comparison keeps the conversion in range. NaN fails the first comparison.
+        guard bytes >= 0, bytes < Double(UInt64.max) else {
+            throw ContainerizationError(.invalidArgument, message: "shm size '\(size)' is out of range")
+        }
+        return UInt64(bytes)
+    }
+
     public static func resources(
         cpus: Int64?,
         memory: String?,
