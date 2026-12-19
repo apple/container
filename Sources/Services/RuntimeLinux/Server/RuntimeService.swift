@@ -46,13 +46,40 @@ public actor RuntimeService {
     private let eventLoopGroup: any EventLoopGroup
     private var waiters: [String: ExitWaiter] = [:]
     private let lock: AsyncLock = AsyncLock()
+    public struct CleanSchedule: Sendable, Equatable {
+        public let initialDelay: Duration
+        public let initialSkew: Duration
+        public let interval: Duration
+        public let intervalSkew: Duration
+
+        public static let `default` = CleanSchedule(
+            initialDelay: .seconds(12),
+            initialSkew: .seconds(10),
+            interval: .seconds(3600),
+            intervalSkew: .seconds(300)
+        )
+
+        public init(
+            initialDelay: Duration,
+            initialSkew: Duration = .zero,
+            interval: Duration,
+            intervalSkew: Duration = .zero
+        ) {
+            self.initialDelay = initialDelay
+            self.initialSkew = initialSkew
+            self.interval = interval
+            self.intervalSkew = intervalSkew
+        }
+    }
+
+    private let cleanLock: AsyncLock = AsyncLock()
     private var isCleaning = false
     private let log: Logging.Logger
     private var state: State = .created
     private var processes: [String: ProcessInfo] = [:]
     private var socketForwarders: [SocketForwarderResult] = []
     private var networkSessions: [XPCClientSession] = []
-    private let cleanInterval: Duration?
+    private let cleanSchedule: CleanSchedule?
     private var periodicCleanTask: Task<Void, Never>? = nil
 
     private static let sshAuthSocketGuestPath = "/var/host-services/ssh-auth.sock"
@@ -102,7 +129,7 @@ public actor RuntimeService {
         interfaceStrategies: [NetworkInterfaceKey: InterfaceStrategy],
         eventLoopGroup: any EventLoopGroup,
         connection: xpc_connection_t,
-        cleanInterval: Duration? = .seconds(3600),
+        cleanSchedule: CleanSchedule? = .default,
         log: Logger
     ) {
         self.root = root
@@ -111,7 +138,7 @@ public actor RuntimeService {
         self.monitor = ExitMonitor(log: log)
         self.eventLoopGroup = eventLoopGroup
         self.connection = connection
-        self.cleanInterval = cleanInterval
+        self.cleanSchedule = cleanSchedule
     }
 
     /// Returns an endpoint from an anonymous xpc connection.
@@ -889,10 +916,18 @@ public actor RuntimeService {
             )
         }
 
-        guard !self.isCleaning else {
+        try await self.cleanLock.withLock { _ in
+            try await self.runLockedManualClean()
+        }
+
+        return message.reply()
+    }
+
+    private func runLockedManualClean() async throws {
+        guard self.state == .running else {
             throw ContainerizationError(
                 .invalidState,
-                message: "clean already in progress"
+                message: "cannot clean: container is not running"
             )
         }
 
@@ -900,8 +935,6 @@ public actor RuntimeService {
         defer { self.isCleaning = false }
 
         try await self.performClean()
-
-        return message.reply()
     }
 
     /// Internal helper that performs the filesystem trim operations on the root filesystem and
@@ -973,6 +1006,16 @@ public actor RuntimeService {
             return
         }
 
+        await self.cleanLock.withLock { _ in
+            await self.runLockedPeriodicClean()
+        }
+    }
+
+    private func runLockedPeriodicClean() async {
+        guard self.state == .running, !self.isCleaning else {
+            return
+        }
+
         self.isCleaning = true
         defer { self.isCleaning = false }
 
@@ -998,24 +1041,42 @@ public actor RuntimeService {
         }
     }
 
+    private static func jitteredDuration(base: Duration, skew: Duration) -> Duration {
+        let clampedBase = max(.zero, base)
+        let skewNanos = skew.components.seconds * 1_000_000_000 + skew.components.attoseconds / 1_000_000_000
+        guard skewNanos > 0 else {
+            return clampedBase
+        }
+        let offset = Duration.nanoseconds(Int64.random(in: -skewNanos...skewNanos))
+        return max(.zero, clampedBase + offset)
+    }
+
     private func startPeriodicClean() {
-        guard self.periodicCleanTask == nil, let cleanInterval = self.cleanInterval, cleanInterval > .zero else {
+        guard self.periodicCleanTask == nil, let schedule = self.cleanSchedule else {
             return
         }
 
         self.periodicCleanTask = Task { [weak self] in
+            var isInitial = true
             while !Task.isCancelled {
+                let delay: Duration
+                if isInitial {
+                    delay = Self.jitteredDuration(base: schedule.initialDelay, skew: schedule.initialSkew)
+                    isInitial = false
+                } else {
+                    guard schedule.interval > .zero else {
+                        break
+                    }
+                    delay = Self.jitteredDuration(base: schedule.interval, skew: schedule.intervalSkew)
+                }
+
                 do {
-                    try await Task.sleep(for: cleanInterval)
+                    try await Task.sleep(for: delay)
                 } catch {
                     break
                 }
 
-                guard !Task.isCancelled else {
-                    break
-                }
-
-                guard let self else {
+                guard !Task.isCancelled, let self else {
                     break
                 }
 
