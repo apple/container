@@ -65,7 +65,7 @@ struct ContainersServiceCleanupTests {
         return plugins
     }
 
-    private static func createBundle(appRoot: URL, id: String, removal: Removal) throws -> URL {
+    private static func createBundle(appRoot: URL, id: String, removal: Removal, networks: [AttachmentConfiguration] = []) throws -> URL {
         let path = appRoot.appendingPathComponent("containers").appendingPathComponent(id)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
 
@@ -88,7 +88,9 @@ struct ContainersServiceCleanupTests {
             rlimits: []
         )
         let bundle = ContainerResource.Bundle(path: path)
-        try bundle.write(filename: "config.json", value: ContainerConfiguration(id: id, image: image, process: process))
+        var config = ContainerConfiguration(id: id, image: image, process: process)
+        config.networks = networks
+        try bundle.write(filename: "config.json", value: config)
         try bundle.write(filename: "options.json", value: ContainerCreateOptions(autoRemove: removal == .auto))
         return path
     }
@@ -164,6 +166,27 @@ struct ContainersServiceCleanupTests {
             #expect(Self.cleanupArgs(appRoot: appRoot) == nil)
             #expect(!FileManager.default.fileExists(atPath: bundle.path))
             #expect(try await service.list().isEmpty)
+        }
+    }
+
+    @Test
+    func bootAssignsMissingMACAddresses() async throws {
+        try await TemporaryStorage.withTempDir { root in
+            let appRoot = URL(fileURLWithPath: root.string)
+            let id = "legacy-\(UUID())"
+            let networks = [
+                AttachmentConfiguration(network: "default", options: AttachmentOptions(hostname: id)),
+                AttachmentConfiguration(network: "other", options: AttachmentOptions(hostname: id)),
+            ]
+            let path = try Self.createBundle(appRoot: appRoot, id: id, removal: .manual, networks: networks)
+
+            let service = try await makeService(appRoot: appRoot, runtime: .installed)
+
+            let loaded = try #require(try await service.list().first).configuration.networks.map(\.options.macAddress)
+            let stored = try ContainerResource.Bundle(path: path).configuration.networks.map(\.options.macAddress)
+            #expect(loaded.allSatisfy { $0 != nil })
+            #expect(Set(loaded).count == 2)
+            #expect(stored == loaded)
         }
     }
 }
