@@ -107,4 +107,56 @@ struct UDPForwarderTest {
             #expect(sortedResponses[i] == "\(i): success-udp")
         }
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func testUDPForwarderIPv6() async throws {
+        // bring up server on an IPv6 ephemeral port and get address
+        let serverAddress = try SocketAddress(ipAddress: "::1", port: 0)
+        let server = UDPEchoServer(serverAddress: serverAddress, eventLoopGroup: eventLoopGroup)
+        let serverChannel = try await server.run().get()
+        let actualServerAddress = try #require(serverChannel.localAddress)
+
+        // bring up proxy on an IPv6 ephemeral port and get address
+        let proxyAddress = try SocketAddress(ipAddress: "::1", port: 0)
+        let forwarder = try UDPForwarder(
+            proxyAddress: proxyAddress,
+            serverAddress: actualServerAddress,
+            eventLoopGroup: eventLoopGroup
+        )
+        let forwarderResult = try await forwarder.run().get()
+        let actualProxyAddress = try #require(forwarderResult.proxyAddress)
+
+        // send a message through the proxy and wait for the echo
+        let channel = try await DatagramBootstrap(group: eventLoopGroup)
+            .connect(to: actualProxyAddress) { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try NIOAsyncChannel(
+                        wrappingChannelSynchronously: channel,
+                        configuration: NIOAsyncChannel.Configuration(
+                            inboundType: AddressedEnvelope<ByteBuffer>.self,
+                            outboundType: AddressedEnvelope<ByteBuffer>.self
+                        )
+                    )
+                }
+            }
+
+        var response = "error"
+        try await channel.executeThenClose { inbound, outbound in
+            let remoteAddress = try #require(channel.channel.remoteAddress)
+            let data = ByteBufferAllocator().buffer(string: "success-udp-ipv6")
+            try await outbound.write(AddressedEnvelope<ByteBuffer>(remoteAddress: remoteAddress, data: data))
+            for try await inboundData in inbound {
+                response = String(buffer: inboundData.data)
+                break
+            }
+        }
+
+        // close everything down
+        serverChannel.eventLoop.execute { _ = serverChannel.close() }
+        try await serverChannel.closeFuture.get()
+        forwarderResult.close()
+        try await forwarderResult.wait()
+
+        #expect(response == "success-udp-ipv6")
+    }
 }
