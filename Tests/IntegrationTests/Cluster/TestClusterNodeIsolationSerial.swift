@@ -28,10 +28,12 @@ struct TestClusterNodeIsolationSerial {
         output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
-    /// Creates a single-node cluster and returns the node's container ID.
+    /// Creates a single-node cluster and returns the node's container ID. These tests act on
+    /// the node container only, so the cluster skips the CNI: `create` then returns once the
+    /// API server is up, without waiting for the node and CoreDNS to become ready.
     private func createNode(_ f: ContainerFixture) throws -> String {
         let name = "cluster-\(f.testID)"
-        try f.createCluster(name: name)
+        try f.createCluster(name: name, args: ["--cni", "NONE"])
         try #require(try f.getContainerStatus(name) == "running")
         return name
     }

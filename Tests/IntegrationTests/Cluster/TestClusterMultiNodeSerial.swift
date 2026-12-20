@@ -83,7 +83,9 @@ struct TestClusterMultiNodeSerial {
         try await ContainerFixture.with { f in
             let name = "cluster-\(f.testID)"
             let workerNames = [1, 2].map { "\(name)-worker-\($0)" }
-            try f.createCluster(name: name, args: ["--workers", "2"])
+            // Only the node containers matter here, so the cluster skips the CNI: workers then
+            // need only to register, not to become ready.
+            try f.createCluster(name: name, args: ["--workers", "2", "--cni", "NONE"])
 
             for workerName in workerNames {
                 #expect(try f.getContainerStatus(workerName) == "running")
@@ -107,7 +109,8 @@ struct TestClusterMultiNodeSerial {
     private let gib: UInt64 = 1024 * 1024 * 1024
 
     /// Mixed `--workers` groups size each worker individually, while `--cpus` and `--memory`
-    /// size only the control plane. Workers are numbered across groups.
+    /// size only the control plane. Workers are numbered across groups. Sizes come from the
+    /// node containers, so the cluster skips the CNI and workers need only to register.
     @Test func testWorkerGroupsAreSizedIndividually() async throws {
         try await ContainerFixture.with { f in
             let name = "cluster-\(f.testID)"
@@ -119,6 +122,7 @@ struct TestClusterMultiNodeSerial {
                 "--cpus", "2", "--memory", "2g",
                 "--workers", "count=2,cpus=3,memory=3g",
                 "--workers", "count=1,cpus=2,memory=2g",
+                "--cni", "NONE",
             ])
             if result.status != 0 {
                 print("[cluster-multi] cluster create stderr: \(result.error)")
@@ -141,7 +145,7 @@ struct TestClusterMultiNodeSerial {
     }
 
     /// With workers and no resource flags, the control plane and workers all get the same default
-    /// as a single-node cluster.
+    /// as a single-node cluster. Sizes come from the node containers, so the cluster skips the CNI.
     @Test func testDefaultSizesWithWorkers() async throws {
         try await ContainerFixture.with { f in
             let name = "cluster-\(f.testID)"
@@ -149,7 +153,7 @@ struct TestClusterMultiNodeSerial {
             f.addCleanup { _ = try? f.run(["cluster", "delete", "--name", name]) }
 
             try f.restoreWarmupImage(.kindestNodeV1_35_5)
-            let result = try f.run(["cluster", "create", "--name", name, "--workers", "1"])
+            let result = try f.run(["cluster", "create", "--name", name, "--workers", "1", "--cni", "NONE"])
             if result.status != 0 {
                 print("[cluster-multi] cluster create stderr: \(result.error)")
                 f.dumpNodeDiagnostics(node: name)

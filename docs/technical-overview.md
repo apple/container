@@ -58,9 +58,15 @@ The macOS Virtualization framework implements only partial support for memory ba
 
 Currently, memory pages freed to the Linux operating system by processes running in the container's VM are not relinquished to the host. If you run many memory-intensive containers, you may need to occasionally restart them to reduce memory utilization.
 
+### App Sandbox
+
+`container` does not currently support App Sandbox clients. The `container` services run outside the App Sandbox and don't apply a client's sandbox restrictions to its requests. If you're building a sandboxed app, consider using [Containerization](https://github.com/apple/containerization) directly.
+
 ### macOS 15 limitations
 
-`container` relies on the new features and enhancements present in macOS 26. You can run `container` on macOS 15, but you will need to be aware of some user experience and functional limitations. There is no plan to address issues found with macOS 15 that cannot be reproduced on macOS 26.
+`container` takes advantage of new operating system features that are available in macOS 26 and later. You can run `container` on macOS 15, but we don't recommend that configuration, and you may run into some limitations in functionality and user experiences. Our development efforts focus on the latest release of macOS, and we have no plans to fix issues found with macOS 15 that cannot be reproduced on macOS 26 or later.
+
+Running `container` on macOS 15 has these known limitations:
 
 #### Network isolation
 

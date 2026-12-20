@@ -31,6 +31,11 @@ total 4
 %
 </pre>
 
+> [!WARNING]
+> A read-write bind mount lets the container modify the host files you share. Mount
+> host data read-only (`ro` or `readonly`) for images you don't trust, and review your
+> bind mounts each time you start a container.
+
 ## Named volumes
 
 Named volumes offer complementary features to bind mounts. Use a named volume when you
