@@ -234,6 +234,21 @@ struct TestCLICopyCommand {
         }
     }
 
+    @Test func testCopyOutFileToExistingFileTrailingSlashFailsAndPreservesFile() async throws {
+        try await ContainerFixture.with { f in
+            let image = WarmupImage.alpine320.rawValue
+            try await f.withContainer(image: image) { name in
+                try f.doExec(name, cmd: ["sh", "-c", "echo -n 'container content' > /tmp/source.txt"])
+                let dest = f.testDir.appending("existing.txt")
+                let original = Data("original local bytes".utf8)
+                try original.write(to: URL(fileURLWithPath: dest.string))
+                let result = try f.run(["copy", "\(name):/tmp/source.txt", dest.string + "/"])
+                #expect(result.status != 0, "expected file-to-existing-file/ to fail")
+                #expect(FileManager.default.contents(atPath: dest.string) == original, "existing destination file must be left untouched")
+            }
+        }
+    }
+
     @Test func testCopyOutDirectoryToNonExistingTrailingSlash() async throws {
         try await ContainerFixture.with { f in
             let image = WarmupImage.alpine320.rawValue

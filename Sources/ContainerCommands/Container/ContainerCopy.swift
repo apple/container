@@ -77,6 +77,13 @@ extension Application {
                     finalDestPath = destPath.appending(lastComponent)
                     try await client.copyOut(id: id, source: path, destination: finalDestPath.string)
                 } else if localPath.hasSuffix("/") {
+                    // A trailing slash requires a directory. Reject an existing non-directory
+                    // before copying so we never overwrite (and then delete) the user's file.
+                    if exists {
+                        throw ContainerizationError(
+                            .invalidArgument,
+                            message: "destination is not a directory: \(localPath)")
+                    }
                     try await client.copyOut(id: id, source: path, destination: destPath.string)
                     var resultIsDir: ObjCBool = false
                     if FileManager.default.fileExists(atPath: destPath.string, isDirectory: &resultIsDir),
