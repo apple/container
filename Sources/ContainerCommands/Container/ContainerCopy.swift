@@ -79,7 +79,10 @@ extension Application {
                 } else if localPath.hasSuffix("/") {
                     // A trailing slash requires a directory. Reject an existing non-directory
                     // before copying so we never overwrite (and then delete) the user's file.
-                    if exists {
+                    // `exists` follows symlinks, so check for a dangling symlink separately:
+                    // copying would create its target and cleanup would delete the link.
+                    let isSymlink = (try? FileManager.default.destinationOfSymbolicLink(atPath: destPath.string)) != nil
+                    if exists || isSymlink {
                         throw ContainerizationError(
                             .invalidArgument,
                             message: "destination is not a directory: \(localPath)")
