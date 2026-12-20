@@ -458,7 +458,7 @@ public struct Parser {
         }
         var directives = defaultDirectives
         for part in parts {
-            let keyVal = part.split(separator: "=", maxSplits: 2)
+            let keyVal = part.split(separator: "=", maxSplits: 1)
             guard let first = keyVal.first else {
                 throw ContainerizationError(.invalidArgument, message: "invalid directive format \(part) in \(mount)")
             }
