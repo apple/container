@@ -23,19 +23,18 @@ extension Int64 {
     }
 
     func formattedSizeSpeed(from startTime: DispatchTime) -> String {
-        let now = DispatchTime.now().uptimeNanoseconds
-        let start = startTime.uptimeNanoseconds
-        guard now > start, self > 0 else {
-            return "0 B/s"
-        }
-
-        let elapsedTimeSeconds = Double(now - start) / 1_000_000_000
-        let speed = Double(self) / elapsedTimeSeconds
+        let elapsedNanoseconds = DispatchTime.now().elapsedNanoseconds(since: startTime)
         let byteCount: Int64
-        if speed >= Double(Int64.max) {
-            byteCount = Int64.max
+        if elapsedNanoseconds == 0 || self <= 0 {
+            byteCount = 0
         } else {
-            byteCount = Int64(speed)
+            let elapsedTimeSeconds = Double(elapsedNanoseconds) / 1_000_000_000
+            let speed = Double(self) / elapsedTimeSeconds
+            if speed >= Double(Int64.max) {
+                byteCount = Int64.max
+            } else {
+                byteCount = Int64(speed)
+            }
         }
         let formattedSpeed = ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .binary)
         return "\(formattedSpeed)/s"

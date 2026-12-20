@@ -1225,11 +1225,26 @@ struct ProgressBarTests {
     }
 
     @Test func formattedSizeSpeedDoesNotTrapOnEdgeCases() {
+        let expectedZero = "\(ByteCountFormatter.string(fromByteCount: 0, countStyle: .binary))/s"
+        let expectedMax = "\(ByteCountFormatter.string(fromByteCount: Int64.max, countStyle: .binary))/s"
+
+        let past = DispatchTime(uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds - 1_000_000_000)
+        #expect(Int64(0).formattedSizeSpeed(from: past) == expectedZero)
+        #expect(Int64(-1024).formattedSizeSpeed(from: past) == expectedZero)
+        #expect(Int64.min.formattedSizeSpeed(from: past) == expectedZero)
+
         let future = DispatchTime(uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds + 10_000_000_000)
-        #expect(Int64(1024).formattedSizeSpeed(from: future) == "0 B/s")
+        #expect(Int64(1024).formattedSizeSpeed(from: future) == expectedZero)
 
         let justBefore = DispatchTime(uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds - 1)
-        let extreme = Int64.max.formattedSizeSpeed(from: justBefore)
-        #expect(extreme.hasSuffix("/s"))
+        #expect(Int64.max.formattedSizeSpeed(from: justBefore) == expectedMax)
+    }
+
+    @Test func elapsedNanosecondsReturnsZeroWhenStartIsNotEarlier() {
+        let earlier = DispatchTime(uptimeNanoseconds: 1_000)
+        let later = DispatchTime(uptimeNanoseconds: 2_500)
+        #expect(later.elapsedNanoseconds(since: earlier) == 1_500)
+        #expect(earlier.elapsedNanoseconds(since: earlier) == 0)
+        #expect(earlier.elapsedNanoseconds(since: later) == 0)
     }
 }

@@ -151,7 +151,7 @@ public final class ProgressBar: Sendable {
 
 extension ProgressBar {
     private func secondsSinceStart(from startTime: DispatchTime) -> Int {
-        let timeDifferenceNanoseconds = DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds
+        let timeDifferenceNanoseconds = DispatchTime.now().elapsedNanoseconds(since: startTime)
         let timeDifferenceSeconds = Int(floor(Double(timeDifferenceNanoseconds) / 1_000_000_000))
         return timeDifferenceSeconds
     }
@@ -176,7 +176,7 @@ extension ProgressBar {
         if config.outputMode == .plain && !force {
             let now = DispatchTime.now()
             if let lastRender = state.lastPlainRenderTime {
-                let elapsed = now.uptimeNanoseconds - lastRender.uptimeNanoseconds
+                let elapsed = now.elapsedNanoseconds(since: lastRender)
                 guard elapsed >= 1_000_000_000 else {
                     return
                 }
