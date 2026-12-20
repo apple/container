@@ -1011,17 +1011,17 @@ container volume delete --all
 
 ### `container volume prune`
 
-Removes all volumes that have no container references. This includes volumes that are not attached to any running or stopped containers. The command reports the actual disk space reclaimed after deletion.
+Removes unused volumes to reclaim disk space. By default, only removes anonymous volumes with no container references. Use `-a` or `--all` to remove all volumes not attached to any running or stopped container, including named volumes. The command reports the actual disk space reclaimed after deletion.
 
 **Usage**
 
 ```bash
-container volume prune [--debug]
+container volume prune [--all] [--debug]
 ```
 
 **Options**
 
-No options.
+*   `-a, --all`: Remove all unused volumes, not just anonymous ones
 
 ### `container volume list (ls)`
 

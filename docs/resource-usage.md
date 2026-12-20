@@ -159,10 +159,12 @@ container image prune
 container image prune --all
 ```
 
-Remove volumes with no container references:
+Remove anonymous volumes with no container references. Add `--all` to remove every volume
+that no container references, named or anonymous:
 
 ```bash
 container volume prune
+container volume prune --all
 ```
 
 Return the blocks that a running container has freed by deleting files on its root
