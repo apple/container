@@ -328,7 +328,7 @@ extension PluginLoader {
     /// it is not set), or a `${` with no closing `}`, is an error.
     static func expandRoots(in value: String, environment: [String: String]) throws -> String {
         let allowed: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
-        let unterminated = ContainerizationError(.invalidArgument, message: "unterminated \"${\" in environment value \"\(value)\"")
+        let unterminated = ContainerizationError(.invalidArgument, message: "unterminated \"${\" in environment value \"\(sanitizeForLogging(value))\"")
         var result = ""
         var last = value.startIndex
         for match in value.matches(of: #/\$\{([^}]*)\}/#) {
@@ -336,7 +336,8 @@ extension PluginLoader {
             guard !literal.contains("${") else { throw unterminated }
             let name = String(match.output.1)
             guard allowed.contains(name), let path = environment[name] else {
-                throw ContainerizationError(.invalidArgument, message: "unknown or unset reference \"${\(name)}\" in environment value \"\(value)\"")
+                throw ContainerizationError(
+                    .invalidArgument, message: "unknown or unset reference \"${\(sanitizeForLogging(name))}\" in environment value \"\(sanitizeForLogging(value))\"")
             }
             result += literal + path
             last = match.range.upperBound

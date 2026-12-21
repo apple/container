@@ -125,7 +125,7 @@ public struct PluginConfig: Sendable, Codable {
                 guard isValidEnvironmentName(key) else {
                     throw ContainerizationError(
                         .invalidArgument,
-                        message: "environment variable name \"\(key)\" must match [A-Za-z_][A-Za-z0-9_]*"
+                        message: "environment variable name \"\(sanitizeForLogging(key))\" must match [A-Za-z_][A-Za-z0-9_]*"
                     )
                 }
                 // The CONTAINER_ prefix is reserved for the plugin loader.

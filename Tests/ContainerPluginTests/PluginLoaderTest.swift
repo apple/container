@@ -278,6 +278,29 @@ struct PluginLoaderTest {
     }
 
     @Test
+    func testSanitizeForLogging() async throws {
+        #expect(sanitizeForLogging("plain /path:${X}") == "plain /path:${X}")
+        #expect(sanitizeForLogging("a\nb\rc\td") == "a\\nb\\rc\\td")
+        #expect(sanitizeForLogging("\u{1B}[31m") == "\\x1b[31m")
+        #expect(sanitizeForLogging("\u{00}\u{7F}") == "\\x00\\x7f")
+        #expect(sanitizeForLogging("\u{85}") == "\\u{0085}")
+        #expect(sanitizeForLogging("é日本") == "é日本")
+    }
+
+    @Test
+    func testExpandRootsErrorEscapesControlCharacters() async throws {
+        do {
+            _ = try PluginLoader.expandRoots(in: "${EVIL\n\u{1B}[31m}", environment: [:])
+            Issue.record("expected expandRoots to throw")
+        } catch {
+            let message = "\(error)"
+            #expect(!message.contains("\n"))
+            #expect(!message.contains("\u{1B}"))
+            #expect(message.contains("\\x1b"))
+        }
+    }
+
+    @Test
     func testExpandRootsRejectsUnknownReference() async throws {
         // A variable that is present in the environment is still rejected unless it is one of the roots.
         let roots = ["CONTAINER_APP_ROOT": "/app", "CONTAINER_OTHER": "/other", "HOME": "/home/user"]
