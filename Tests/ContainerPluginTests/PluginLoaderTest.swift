@@ -460,6 +460,63 @@ struct PluginLoaderTest {
     }
 
     @Test
+    func testRegisterWithLaunchdExpandsPluginEnvironment() async throws {
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let factory = try setupMock(tempURL: tempURL)
+        let loader = try PluginLoader(
+            appRoot: tempURL,
+            installRoot: URL(filePath: "/usr/local/"),
+            logRoot: nil,
+            pluginDirectories: [tempURL],
+            pluginFactories: [factory]
+        )
+        let plugin = try makePlugin(environment: [
+            "PLUGIN_LIB": "${CONTAINER_APP_ROOT}/plugin/lib:${CONTAINER_INSTALL_ROOT}/lib",
+            "PLUGIN_PLAIN": "plain",
+        ])
+        let instanceId = UUID().uuidString
+        defer { try? loader.deregisterWithLaunchd(plugin: plugin, instanceId: instanceId) }
+        let stateRoot = tempURL.appendingPathComponent("test-state")
+        try loader.registerWithLaunchd(plugin: plugin, pluginStateRoot: stateRoot, instanceId: instanceId)
+
+        let plistData = try Data(contentsOf: stateRoot.appendingPathComponent("service.plist"))
+        let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil) as! [String: Any]
+        let environment = plist["EnvironmentVariables"] as! [String: String]
+
+        #expect(environment["PLUGIN_LIB"] == "\(tempURL.path(percentEncoded: false))/plugin/lib:\(URL(filePath: "/usr/local/").path(percentEncoded: false))/lib")
+        #expect(environment["PLUGIN_PLAIN"] == "plain")
+        #expect(environment["CONTAINER_APP_ROOT"] == tempURL.path(percentEncoded: false))
+    }
+
+    @Test
+    func testRegisterWithLaunchdWritesNothingWhenExpansionFails() async throws {
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let factory = try setupMock(tempURL: tempURL)
+        let loader = try PluginLoader(
+            appRoot: tempURL,
+            installRoot: URL(filePath: "/usr/local/"),
+            logRoot: nil,
+            pluginDirectories: [tempURL],
+            pluginFactories: [factory]
+        )
+        let plugin = try makePlugin(environment: ["PLUGIN_LIB": "${CONTAINER_LOG_ROOT}/lib"])
+        let stateRoot = tempURL.appendingPathComponent("test-state")
+
+        do {
+            try loader.registerWithLaunchd(plugin: plugin, pluginStateRoot: stateRoot, instanceId: UUID().uuidString)
+            Issue.record("expected registerWithLaunchd to throw")
+        } catch {
+            let message = "\(error)"
+            #expect(message.contains(plugin.name))
+            #expect(message.contains("PLUGIN_LIB"))
+            #expect(message.contains("CONTAINER_LOG_ROOT"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: stateRoot.appendingPathComponent("service.plist").path))
+    }
+
+    @Test
     func testRegisterWithLaunchdDebugFalse() async throws {
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tempURL) }
@@ -542,6 +599,20 @@ struct PluginLoaderTest {
 
         try loader.deregisterWithLaunchd(plugin: plugin, instanceId: instanceId)
         #expect(try !ServiceManager.isRegistered(fullServiceLabel: label))
+    }
+
+    private func makePlugin(environment: [String: String]) throws -> Plugin {
+        let servicesConfig = try PluginConfig.ServicesConfig(
+            loadAtBoot: false,
+            runAtLoad: false,
+            services: [PluginConfig.Service(type: .runtime, description: nil)],
+            defaultArguments: [],
+            environment: environment
+        )
+        return Plugin(
+            binaryURL: URL(filePath: "/bin/service"),
+            config: PluginConfig(abstract: "service", author: "SERVICE", servicesConfig: servicesConfig)
+        )
     }
 
     private func setupMock(tempURL: URL) throws -> MockPluginFactory {

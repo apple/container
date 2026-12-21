@@ -283,7 +283,14 @@ extension PluginLoader {
 
         let roots = env
         for (key, value) in serviceConfig.environment ?? [:] {
-            env[key] = try Self.expandRoots(in: value, environment: roots)
+            do {
+                env[key] = try Self.expandRoots(in: value, environment: roots)
+            } catch {
+                throw ContainerizationError(
+                    .invalidArgument,
+                    message: "plugin \(plugin.name): invalid value for environment variable \(key): \(error)"
+                )
+            }
         }
 
         let processedArgs = (args ?? ["start"]) + (resourceURL.map { ["--resources", $0.path] } ?? []) + (debug ? ["--debug"] : [])
