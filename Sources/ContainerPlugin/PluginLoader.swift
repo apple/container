@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationError
 import ContainerizationOS
 import Darwin
 import Foundation
@@ -280,6 +281,18 @@ extension PluginLoader {
                 : FilePath(FileManager.default.currentDirectoryPath).appending(logRoot.components).string
         }
 
+        let roots = env
+        let reserved: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
+        for (key, value) in serviceConfig.environment ?? [:] {
+            guard !reserved.contains(key) else {
+                throw ContainerizationError(
+                    .invalidArgument,
+                    message: "plugin \(plugin.name) cannot set environment variable \(key), it is set by the plugin loader"
+                )
+            }
+            env[key] = Self.expandRoots(in: value, environment: roots)
+        }
+
         let processedArgs = (args ?? ["start"]) + (resourceURL.map { ["--resources", $0.path] } ?? []) + (debug ? ["--debug"] : [])
         let plist = LaunchPlist(
             label: id,
@@ -306,6 +319,20 @@ extension PluginLoader {
         let label = "\(domain)/\(plugin.getLaunchdLabel(instanceId: instanceId))"
         log?.info("Deregistering plugin", metadata: ["id": "\(plugin.getLaunchdLabel(instanceId: instanceId))"])
         try ServiceManager.deregister(fullServiceLabel: label)
+    }
+
+    /// Replaces `${CONTAINER_APP_ROOT}`, `${CONTAINER_INSTALL_ROOT}` and `${CONTAINER_LOG_ROOT}` in a
+    /// plugin environment value with the roots in `environment`.
+    ///
+    /// A root that `environment` does not have, such as the log root when it is not set, is left as written.
+    static func expandRoots(in value: String, environment: [String: String]) -> String {
+        var expanded = value
+        for name in [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName] {
+            if let path = environment[name] {
+                expanded = expanded.replacingOccurrences(of: "${\(name)}", with: path)
+            }
+        }
+        return expanded
     }
 
     public static func filterEnvironment(

@@ -81,6 +81,11 @@ public struct PluginConfig: Sendable, Codable {
         /// An optional parameter that include any command line arguments
         /// that must be passed to the plugin binary when it is loaded.
         public let defaultArguments: [String]
+        /// Environment variables to set on the plugin process, on top of the ones the
+        /// plugin loader provides. A value may contain `${CONTAINER_APP_ROOT}`,
+        /// `${CONTAINER_INSTALL_ROOT}` or `${CONTAINER_LOG_ROOT}`, which are replaced with
+        /// the roots the plugin runs under.
+        public var environment: [String: String]? = nil
     }
 
     /// Short description of the plugin surface. This will be displayed as the

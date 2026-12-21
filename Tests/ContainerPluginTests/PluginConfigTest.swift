@@ -43,6 +43,38 @@ struct PluginConfigTest {
     }
 
     @Test
+    func testServicePluginConfigLoadWithEnvironment() async throws {
+        let tempURL = try FileManager.default.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: .temporaryDirectory,
+            create: true
+        )
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let configURL = tempURL.appending(path: "config.toml")
+        let configToml = """
+            abstract = "Runtime"
+            author = "Apple"
+            version = 0.1
+
+            [servicesConfig]
+            loadAtBoot = false
+            runAtLoad = false
+            defaultArguments = []
+
+            [[servicesConfig.services]]
+            type = "runtime"
+
+            [servicesConfig.environment]
+            DYLD_LIBRARY_PATH = "${CONTAINER_APP_ROOT}/plugin/lib"
+            """
+        try configToml.write(to: configURL, atomically: true, encoding: .utf8)
+        let config = try #require(try PluginConfig(configURL: configURL))
+
+        #expect(config.servicesConfig?.environment == ["DYLD_LIBRARY_PATH": "${CONTAINER_APP_ROOT}/plugin/lib"])
+    }
+
+    @Test
     func testServicePluginConfigLoad() async throws {
         let tempURL = try FileManager.default.url(
             for: .itemReplacementDirectory,
