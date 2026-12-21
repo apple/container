@@ -1705,11 +1705,13 @@ struct ParserTest {
             "config=key=value",
             "expr=a=b=c",
             "flag",
+            "emptyvalue=",
         ])
         #expect(result["plain"] == "value")
         #expect(result["config"] == "key=value")
         #expect(result["expr"] == "a=b=c")
         #expect(result["flag"] == "")
+        #expect(result["emptyvalue"] == "")
     }
 
     @Test("resolve with large input preserves all entries")
