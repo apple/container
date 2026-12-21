@@ -75,6 +75,38 @@ struct PluginConfigTest {
     }
 
     @Test
+    func testServicePluginConfigRejectsLoaderEnvironment() async throws {
+        for name in ["CONTAINER_APP_ROOT", "CONTAINER_INSTALL_ROOT", "CONTAINER_LOG_ROOT"] {
+            let tempURL = try FileManager.default.url(
+                for: .itemReplacementDirectory,
+                in: .userDomainMask,
+                appropriateFor: .temporaryDirectory,
+                create: true
+            )
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            let configURL = tempURL.appending(path: "config.toml")
+            let configToml = """
+                abstract = "Runtime"
+                author = "Apple"
+                version = 0.1
+
+                [servicesConfig]
+                loadAtBoot = false
+                runAtLoad = false
+                defaultArguments = []
+
+                [[servicesConfig.services]]
+                type = "runtime"
+
+                [servicesConfig.environment]
+                \(name) = "/other"
+                """
+            try configToml.write(to: configURL, atomically: true, encoding: .utf8)
+            #expect(throws: (any Error).self) { try PluginConfig(configURL: configURL) }
+        }
+    }
+
+    @Test
     func testServicePluginConfigLoad() async throws {
         let tempURL = try FileManager.default.url(
             for: .itemReplacementDirectory,

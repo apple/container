@@ -14,7 +14,6 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
-import ContainerizationError
 import ContainerizationOS
 import Darwin
 import Foundation
@@ -282,14 +281,7 @@ extension PluginLoader {
         }
 
         let roots = env
-        let reserved: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
         for (key, value) in serviceConfig.environment ?? [:] {
-            guard !reserved.contains(key) else {
-                throw ContainerizationError(
-                    .invalidArgument,
-                    message: "plugin \(plugin.name) cannot set environment variable \(key), it is set by the plugin loader"
-                )
-            }
             env[key] = Self.expandRoots(in: value, environment: roots)
         }
 

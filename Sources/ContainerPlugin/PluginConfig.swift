@@ -86,6 +86,39 @@ public struct PluginConfig: Sendable, Codable {
         /// `${CONTAINER_INSTALL_ROOT}` or `${CONTAINER_LOG_ROOT}`, which are replaced with
         /// the roots the plugin runs under.
         public var environment: [String: String]? = nil
+
+        public init(
+            loadAtBoot: Bool,
+            runAtLoad: Bool,
+            services: [Service],
+            defaultArguments: [String],
+            environment: [String: String]? = nil
+        ) {
+            self.loadAtBoot = loadAtBoot
+            self.runAtLoad = runAtLoad
+            self.services = services
+            self.defaultArguments = defaultArguments
+            self.environment = environment
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.loadAtBoot = try container.decode(Bool.self, forKey: .loadAtBoot)
+            self.runAtLoad = try container.decode(Bool.self, forKey: .runAtLoad)
+            self.services = try container.decode([Service].self, forKey: .services)
+            self.defaultArguments = try container.decode([String].self, forKey: .defaultArguments)
+            self.environment = try container.decodeIfPresent([String: String].self, forKey: .environment)
+
+            // The plugin loader sets these itself, so a plugin config must not.
+            let reserved: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
+            if let key = environment?.keys.sorted().first(where: { reserved.contains($0) }) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .environment,
+                    in: container,
+                    debugDescription: "environment variable \(key) is set by the plugin loader and cannot be set in a plugin config"
+                )
+            }
+        }
     }
 
     /// Short description of the plugin surface. This will be displayed as the

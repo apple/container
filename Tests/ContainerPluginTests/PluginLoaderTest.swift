@@ -414,37 +414,6 @@ struct PluginLoaderTest {
     }
 
     @Test
-    func testRegisterWithLaunchdRejectsLoaderEnvironment() async throws {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: tempURL) }
-        let factory = try setupMock(tempURL: tempURL)
-        let loader = try PluginLoader(
-            appRoot: tempURL,
-            installRoot: URL(filePath: "/usr/local/"),
-            logRoot: nil,
-            pluginDirectories: [tempURL],
-            pluginFactories: [factory]
-        )
-        let servicesConfig = PluginConfig.ServicesConfig(
-            loadAtBoot: false,
-            runAtLoad: false,
-            services: [PluginConfig.Service(type: .runtime, description: nil)],
-            defaultArguments: [],
-            environment: ["CONTAINER_APP_ROOT": "/other"]
-        )
-        let plugin = Plugin(
-            binaryURL: URL(filePath: "/bin/service"),
-            config: PluginConfig(abstract: "service", author: "SERVICE", servicesConfig: servicesConfig)
-        )
-        let stateRoot = tempURL.appendingPathComponent("test-state")
-
-        #expect(throws: (any Error).self) {
-            try loader.registerWithLaunchd(plugin: plugin, pluginStateRoot: stateRoot, instanceId: UUID().uuidString)
-        }
-        #expect(!FileManager.default.fileExists(atPath: stateRoot.appendingPathComponent("service.plist").path))
-    }
-
-    @Test
     func testRegisterWithLaunchdDebugFalse() async throws {
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tempURL) }
