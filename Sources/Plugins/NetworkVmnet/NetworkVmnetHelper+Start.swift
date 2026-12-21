@@ -83,6 +83,9 @@ extension NetworkVmnetHelper {
                 log.info("configuring XPC server")
                 let ipv4Subnet = try self.ipv4Subnet.map { try CIDRv4($0) }
                 let ipv6Subnet = try self.ipv6Subnet.map { try CIDRv6($0) }
+                let stateRoot = try PluginStateRoot(plugin: commandName).path.appending(id)
+                try FileManager.default.createDirectory(atPath: stateRoot.string, withIntermediateDirectories: true)
+                let stateURL = URL(filePath: stateRoot.appending("allocations.json").string)
 
                 let configuration = try NetworkConfiguration(
                     name: id,
@@ -98,7 +101,7 @@ extension NetworkVmnetHelper {
                     log: log
                 )
                 try await network.start()
-                let service = try await DefaultNetworkService(network: network, log: log)
+                let service = try await DefaultNetworkService(network: network, stateURL: stateURL, log: log)
                 let harness = NetworkHarness(service: service)
                 let xpc = XPCServer(
                     identifier: serviceIdentifier,
@@ -106,6 +109,8 @@ extension NetworkVmnetHelper {
                         NetworkRoutes.status.rawValue: XPCServer.route(harness.status),
                         NetworkRoutes.allocate.rawValue: harness.allocate,
                         NetworkRoutes.lookup.rawValue: XPCServer.route(harness.lookup),
+                        NetworkRoutes.retain.rawValue: XPCServer.route(harness.retain),
+                        NetworkRoutes.forget.rawValue: XPCServer.route(harness.forget),
                     ],
                     log: log
                 )

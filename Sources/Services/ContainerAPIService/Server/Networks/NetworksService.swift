@@ -107,6 +107,9 @@ public actor NetworksService {
                     status: networkStatus,
                     client: client
                 )
+                // Not awaited: a helper that answers status but stalls on retain would block API server start.
+                let id = effectiveConfiguration.id
+                Task { await self.retain(network: id) }
             } catch {
                 log.error(
                     "failed to start network",
@@ -351,6 +354,9 @@ public actor NetworksService {
                 }
 
                 // deletion is underway, do not throw anything now
+                if serviceState.configuration.plugin == Self.preferredAddressPlugin {
+                    try? FileManager.default.removeItem(atPath: PluginStateRoot(plugin: Self.preferredAddressPlugin).path.appending(id).string)
+                }
                 do {
                     try await self.store.delete(id)
                 } catch {
@@ -396,6 +402,36 @@ public actor NetworksService {
         }
         return match?.attachment
     }
+
+    /// Have a network forget the preferred addresses of MAC addresses that no container uses.
+    public func retain(network id: String) async {
+        guard let state = serviceStates[id], state.configuration.plugin == Self.preferredAddressPlugin else {
+            return
+        }
+        do {
+            let macAddresses = try await containersService.list().flatMap { $0.configuration.networks }
+                .filter { $0.network == id }
+                .compactMap { $0.options.macAddress }
+            try await state.client.retain(macAddresses: macAddresses)
+        } catch {
+            log.warning("failed to retain network addresses", metadata: ["id": "\(id)", "error": "\(error)"])
+        }
+    }
+
+    /// Have a network forget the preferred addresses of a deleted container's MAC addresses.
+    public func forget(network id: String, macAddresses: [MACAddress]) async {
+        guard let state = serviceStates[id], state.configuration.plugin == Self.preferredAddressPlugin, !macAddresses.isEmpty else {
+            return
+        }
+        do {
+            try await state.client.forget(macAddresses: macAddresses)
+        } catch {
+            log.warning("failed to forget network addresses", metadata: ["id": "\(id)", "error": "\(error)"])
+        }
+    }
+
+    // Only the built-in helper keeps preferred addresses and has the retain and forget routes; third-party helpers would reject it.
+    private static let preferredAddressPlugin = "container-network-vmnet"
 
     public func plugin(for id: String) throws -> String {
         guard let serviceState = serviceStates[id] else {

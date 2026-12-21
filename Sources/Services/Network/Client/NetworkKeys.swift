@@ -21,6 +21,7 @@ public enum NetworkKeys: String {
     case baseLabelCount
     case hostname
     case macAddress
+    case macAddresses
     case matchKind
     case name
     case network

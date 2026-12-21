@@ -60,7 +60,7 @@ public struct RuntimeConfiguration: Codable, Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         let data = try JSONEncoder().encode(self)
-        try data.write(to: self.runtimeConfigurationPath)
+        try data.write(to: self.runtimeConfigurationPath, options: .atomic)
     }
 
     public static func readRuntimeConfiguration(from runtimeConfigurationPath: URL) throws -> RuntimeConfiguration {

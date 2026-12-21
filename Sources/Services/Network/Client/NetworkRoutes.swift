@@ -21,4 +21,8 @@ public enum NetworkRoutes: String {
     case allocate = "com.apple.container.network/allocate"
     /// Retrieves the allocation for a hostname.
     case lookup = "com.apple.container.network/lookup"
+    /// Drops preferred addresses of MAC addresses that are neither listed nor in use.
+    case retain = "com.apple.container.network/retain"
+    /// Drops preferred addresses of the listed MAC addresses.
+    case forget = "com.apple.container.network/forget"
 }
