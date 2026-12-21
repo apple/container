@@ -109,15 +109,27 @@ public struct PluginConfig: Sendable, Codable {
             self.defaultArguments = try container.decode([String].self, forKey: .defaultArguments)
             self.environment = try container.decodeIfPresent([String: String].self, forKey: .environment)
 
-            // The plugin loader sets these itself, so a plugin config must not.
-            let reserved: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
-            if let key = environment?.keys.sorted().first(where: { reserved.contains($0) }) {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .environment,
-                    in: container,
-                    debugDescription: "environment variable \(key) is set by the plugin loader and cannot be set in a plugin config"
-                )
+            for key in (environment ?? [:]).keys.sorted() {
+                guard Self.isValidEnvironmentName(key) else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .environment,
+                        in: container,
+                        debugDescription: "environment variable name \"\(key)\" must match [A-Za-z_][A-Za-z0-9_]*"
+                    )
+                }
+                // The CONTAINER_ prefix is reserved for the plugin loader.
+                guard !key.hasPrefix("CONTAINER_") else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .environment,
+                        in: container,
+                        debugDescription: "environment variable \(key) uses the CONTAINER_ prefix, which is reserved for the plugin loader"
+                    )
+                }
             }
+        }
+
+        private static func isValidEnvironmentName(_ name: String) -> Bool {
+            name.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*/#) != nil
         }
     }
 

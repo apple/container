@@ -75,8 +75,8 @@ struct PluginConfigTest {
     }
 
     @Test
-    func testServicePluginConfigRejectsLoaderEnvironment() async throws {
-        for name in ["CONTAINER_APP_ROOT", "CONTAINER_INSTALL_ROOT", "CONTAINER_LOG_ROOT"] {
+    func testServicePluginConfigRejectsReservedEnvironmentName() async throws {
+        for name in ["CONTAINER_APP_ROOT", "CONTAINER_INSTALL_ROOT", "CONTAINER_LOG_ROOT", "CONTAINER_OTHER"] {
             let tempURL = try FileManager.default.url(
                 for: .itemReplacementDirectory,
                 in: .userDomainMask,
@@ -104,6 +104,69 @@ struct PluginConfigTest {
             try configToml.write(to: configURL, atomically: true, encoding: .utf8)
             #expect(throws: (any Error).self) { try PluginConfig(configURL: configURL) }
         }
+    }
+
+    @Test
+    func testServicePluginConfigRejectsInvalidEnvironmentName() async throws {
+        for name in ["", "A=B", "1A", "A-B", "A B"] {
+            let tempURL = try FileManager.default.url(
+                for: .itemReplacementDirectory,
+                in: .userDomainMask,
+                appropriateFor: .temporaryDirectory,
+                create: true
+            )
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            let configURL = tempURL.appending(path: "config.toml")
+            let configToml = """
+                abstract = "Runtime"
+                author = "Apple"
+                version = 0.1
+
+                [servicesConfig]
+                loadAtBoot = false
+                runAtLoad = false
+                defaultArguments = []
+
+                [[servicesConfig.services]]
+                type = "runtime"
+
+                [servicesConfig.environment]
+                "\(name)" = "x"
+                """
+            try configToml.write(to: configURL, atomically: true, encoding: .utf8)
+            #expect(throws: (any Error).self) { try PluginConfig(configURL: configURL) }
+        }
+    }
+
+    @Test
+    func testServicePluginConfigAllowsProxyEnvironment() async throws {
+        let tempURL = try FileManager.default.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: .temporaryDirectory,
+            create: true
+        )
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let configURL = tempURL.appending(path: "config.toml")
+        let configToml = """
+            abstract = "Runtime"
+            author = "Apple"
+            version = 0.1
+
+            [servicesConfig]
+            loadAtBoot = false
+            runAtLoad = false
+            defaultArguments = []
+
+            [[servicesConfig.services]]
+            type = "runtime"
+
+            [servicesConfig.environment]
+            https_proxy = "http://proxy:3128"
+            """
+        try configToml.write(to: configURL, atomically: true, encoding: .utf8)
+        let config = try #require(try PluginConfig(configURL: configURL))
+        #expect(config.servicesConfig?.environment == ["https_proxy": "http://proxy:3128"])
     }
 
     @Test
