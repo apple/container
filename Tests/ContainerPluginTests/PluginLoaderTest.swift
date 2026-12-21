@@ -323,9 +323,10 @@ struct PluginLoaderTest {
     }
 
     @Test
-    func testExpandRootsLeavesUnsetRoot() async throws {
-        let expanded = try PluginLoader.expandRoots(in: "${CONTAINER_LOG_ROOT}/x", environment: ["CONTAINER_APP_ROOT": "/app"])
-        #expect(expanded == "${CONTAINER_LOG_ROOT}/x")
+    func testExpandRootsRejectsUnsetRoot() async throws {
+        #expect(throws: (any Error).self) {
+            try PluginLoader.expandRoots(in: "${CONTAINER_LOG_ROOT}/x", environment: ["CONTAINER_APP_ROOT": "/app"])
+        }
     }
 
     @Test
@@ -546,7 +547,7 @@ struct PluginLoaderTest {
     private func setupMock(tempURL: URL) throws -> MockPluginFactory {
         let cliConfig = PluginConfig(abstract: "cli", author: "CLI", servicesConfig: nil)
         let cliPlugin: Plugin = Plugin(binaryURL: URL(filePath: "/bin/cli"), config: cliConfig)
-        let serviceServicesConfig = PluginConfig.ServicesConfig(
+        let serviceServicesConfig = try PluginConfig.ServicesConfig(
             loadAtBoot: false,
             runAtLoad: false,
             services: [PluginConfig.Service(type: .runtime, description: nil)],
@@ -580,7 +581,7 @@ struct PluginLoaderTest {
 
         let cliConfig = PluginConfig(abstract: "cli", author: "CLI", servicesConfig: nil)
         let cliPlugin: Plugin = Plugin(binaryURL: cliBinaryURL, config: cliConfig)
-        let serviceServicesConfig = PluginConfig.ServicesConfig(
+        let serviceServicesConfig = try PluginConfig.ServicesConfig(
             loadAtBoot: false,
             runAtLoad: false,
             services: [PluginConfig.Service(type: .runtime, description: nil)],

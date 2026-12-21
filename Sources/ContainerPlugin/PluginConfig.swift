@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 //
+import ContainerizationError
 import Foundation
 import TOML
 
@@ -85,7 +86,7 @@ public struct PluginConfig: Sendable, Codable {
         /// plugin loader provides. A value may contain `${CONTAINER_APP_ROOT}`,
         /// `${CONTAINER_INSTALL_ROOT}` or `${CONTAINER_LOG_ROOT}`, which are replaced with
         /// the roots the plugin runs under.
-        public var environment: [String: String]? = nil
+        public let environment: [String: String]?
 
         public init(
             loadAtBoot: Bool,
@@ -93,7 +94,8 @@ public struct PluginConfig: Sendable, Codable {
             services: [Service],
             defaultArguments: [String],
             environment: [String: String]? = nil
-        ) {
+        ) throws {
+            try Self.validate(environment: environment)
             self.loadAtBoot = loadAtBoot
             self.runAtLoad = runAtLoad
             self.services = services
@@ -103,26 +105,34 @@ public struct PluginConfig: Sendable, Codable {
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            self.loadAtBoot = try container.decode(Bool.self, forKey: .loadAtBoot)
-            self.runAtLoad = try container.decode(Bool.self, forKey: .runAtLoad)
-            self.services = try container.decode([Service].self, forKey: .services)
-            self.defaultArguments = try container.decode([String].self, forKey: .defaultArguments)
-            self.environment = try container.decodeIfPresent([String: String].self, forKey: .environment)
+            do {
+                try self.init(
+                    loadAtBoot: container.decode(Bool.self, forKey: .loadAtBoot),
+                    runAtLoad: container.decode(Bool.self, forKey: .runAtLoad),
+                    services: container.decode([Service].self, forKey: .services),
+                    defaultArguments: container.decode([String].self, forKey: .defaultArguments),
+                    environment: container.decodeIfPresent([String: String].self, forKey: .environment)
+                )
+            } catch let error as ContainerizationError {
+                throw DecodingError.dataCorruptedError(forKey: .environment, in: container, debugDescription: "\(error)")
+            }
+        }
 
+        /// Checks the names in a plugin's environment table. Only the memberwise initializer calls it,
+        /// and decoding goes through that initializer, so a `ServicesConfig` can never hold an invalid name.
+        private static func validate(environment: [String: String]?) throws {
             for key in (environment ?? [:]).keys.sorted() {
-                guard Self.isValidEnvironmentName(key) else {
-                    throw DecodingError.dataCorruptedError(
-                        forKey: .environment,
-                        in: container,
-                        debugDescription: "environment variable name \"\(key)\" must match [A-Za-z_][A-Za-z0-9_]*"
+                guard isValidEnvironmentName(key) else {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "environment variable name \"\(key)\" must match [A-Za-z_][A-Za-z0-9_]*"
                     )
                 }
                 // The CONTAINER_ prefix is reserved for the plugin loader.
                 guard !key.hasPrefix("CONTAINER_") else {
-                    throw DecodingError.dataCorruptedError(
-                        forKey: .environment,
-                        in: container,
-                        debugDescription: "environment variable \(key) uses the CONTAINER_ prefix, which is reserved for the plugin loader"
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "environment variable \(key) uses the CONTAINER_ prefix, which is reserved for the plugin loader"
                     )
                 }
             }

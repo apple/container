@@ -317,8 +317,8 @@ extension PluginLoader {
     /// Replaces `${CONTAINER_APP_ROOT}`, `${CONTAINER_INSTALL_ROOT}` and `${CONTAINER_LOG_ROOT}` in a
     /// plugin environment value with the roots in `environment`.
     ///
-    /// A root that `environment` does not have, such as the log root when it is not set, is left as written.
-    /// Any other `${...}` reference, or a `${` with no closing `}`, is an error.
+    /// Any other `${...}` reference, a root that `environment` does not have (such as the log root when
+    /// it is not set), or a `${` with no closing `}`, is an error.
     static func expandRoots(in value: String, environment: [String: String]) throws -> String {
         let allowed: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
         let unterminated = ContainerizationError(.invalidArgument, message: "unterminated \"${\" in environment value \"\(value)\"")
@@ -328,10 +328,10 @@ extension PluginLoader {
             let literal = value[last..<match.range.lowerBound]
             guard !literal.contains("${") else { throw unterminated }
             let name = String(match.output.1)
-            guard allowed.contains(name) else {
-                throw ContainerizationError(.invalidArgument, message: "unknown reference \"${\(name)}\" in environment value \"\(value)\"")
+            guard allowed.contains(name), let path = environment[name] else {
+                throw ContainerizationError(.invalidArgument, message: "unknown or unset reference \"${\(name)}\" in environment value \"\(value)\"")
             }
-            result += literal + (environment[name] ?? "${\(name)}")
+            result += literal + path
             last = match.range.upperBound
         }
         let tail = value[last...]

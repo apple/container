@@ -170,6 +170,29 @@ struct PluginConfigTest {
     }
 
     @Test
+    func testServicesConfigInitRejectsInvalidEnvironmentName() async throws {
+        for name in ["", "A=B", "1A", "CONTAINER_APP_ROOT", "CONTAINER_OTHER"] {
+            #expect(throws: (any Error).self, "\(name)") {
+                try PluginConfig.ServicesConfig(
+                    loadAtBoot: false,
+                    runAtLoad: false,
+                    services: [],
+                    defaultArguments: [],
+                    environment: [name: "x"]
+                )
+            }
+        }
+        #expect(
+            try PluginConfig.ServicesConfig(
+                loadAtBoot: false,
+                runAtLoad: false,
+                services: [],
+                defaultArguments: [],
+                environment: ["https_proxy": "x"]
+            ).environment == ["https_proxy": "x"])
+    }
+
+    @Test
     func testServicePluginConfigLoad() async throws {
         let tempURL = try FileManager.default.url(
             for: .itemReplacementDirectory,
