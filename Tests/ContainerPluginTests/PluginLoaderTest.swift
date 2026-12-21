@@ -278,12 +278,48 @@ struct PluginLoaderTest {
     }
 
     @Test
-    func testExpandRootsFailsClosed() async throws {
-        let roots = ["CONTAINER_APP_ROOT": "/app"]
-        for value in ["${CONTAINER_OTHER}/x", "${HOME}", "${}", "${CONTAINER_APP_ROOT", "/x/${", "$${CONTAINER_APP_ROOT"] {
-            #expect(throws: (any Error).self) { try PluginLoader.expandRoots(in: value, environment: roots) }
+    func testExpandRootsRejectsUnknownReference() async throws {
+        // A variable that is present in the environment is still rejected unless it is one of the roots.
+        let roots = ["CONTAINER_APP_ROOT": "/app", "CONTAINER_OTHER": "/other", "HOME": "/home/user"]
+        let values = [
+            "${CONTAINER_OTHER}",
+            "${HOME}",
+            "${CONTAINER_APP_ROOT}/lib:${HOME}",
+            "${HOME}/${CONTAINER_APP_ROOT}",
+            "${}",
+            "${ CONTAINER_APP_ROOT }",
+            "${container_app_root}",
+        ]
+        for value in values {
+            #expect(throws: (any Error).self, "\(value)") {
+                try PluginLoader.expandRoots(in: value, environment: roots)
+            }
         }
-        #expect(try PluginLoader.expandRoots(in: "$HOME $ {x}", environment: roots) == "$HOME $ {x}")
+    }
+
+    @Test
+    func testExpandRootsRejectsUnterminatedReference() async throws {
+        let roots = ["CONTAINER_APP_ROOT": "/app"]
+        let values = [
+            "${",
+            "/x/${",
+            "${CONTAINER_APP_ROOT",
+            "${CONTAINER_APP_ROOT/lib",
+            "$${CONTAINER_APP_ROOT",
+            "${CONTAINER_APP_ROOT}/lib:${CONTAINER_APP_ROOT",
+            "${CONTAINER_APP_ROOT ${CONTAINER_APP_ROOT}",
+        ]
+        for value in values {
+            #expect(throws: (any Error).self, "\(value)") {
+                try PluginLoader.expandRoots(in: value, environment: roots)
+            }
+        }
+    }
+
+    @Test
+    func testExpandRootsKeepsPlainDollar() async throws {
+        let roots = ["CONTAINER_APP_ROOT": "/app"]
+        #expect(try PluginLoader.expandRoots(in: "$HOME $ {x} $", environment: roots) == "$HOME $ {x} $")
     }
 
     @Test
