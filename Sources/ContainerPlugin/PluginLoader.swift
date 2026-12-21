@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationError
 import ContainerizationOS
 import Darwin
 import Foundation
@@ -282,7 +283,7 @@ extension PluginLoader {
 
         let roots = env
         for (key, value) in serviceConfig.environment ?? [:] {
-            env[key] = Self.expandRoots(in: value, environment: roots)
+            env[key] = try Self.expandRoots(in: value, environment: roots)
         }
 
         let processedArgs = (args ?? ["start"]) + (resourceURL.map { ["--resources", $0.path] } ?? []) + (debug ? ["--debug"] : [])
@@ -317,14 +318,26 @@ extension PluginLoader {
     /// plugin environment value with the roots in `environment`.
     ///
     /// A root that `environment` does not have, such as the log root when it is not set, is left as written.
-    static func expandRoots(in value: String, environment: [String: String]) -> String {
-        var expanded = value
-        for name in [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName] {
-            if let path = environment[name] {
-                expanded = expanded.replacingOccurrences(of: "${\(name)}", with: path)
+    /// Any other `${...}` reference, or a `${` with no closing `}`, is an error.
+    static func expandRoots(in value: String, environment: [String: String]) throws -> String {
+        let allowed: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
+        let unterminated = ContainerizationError(.invalidArgument, message: "unterminated \"${\" in environment value \"\(value)\"")
+        var result = ""
+        var last = value.startIndex
+        for match in value.matches(of: #/\$\{([^}]*)\}/#) {
+            let literal = value[last..<match.range.lowerBound]
+            guard !literal.contains("${") else { throw unterminated }
+            let name = String(match.output.1)
+            guard allowed.contains(name) else {
+                throw ContainerizationError(.invalidArgument, message: "unknown reference \"${\(name)}\" in environment value \"\(value)\"")
             }
+            result += literal + (environment[name] ?? "${\(name)}")
+            last = match.range.upperBound
         }
-        return expanded
+        let tail = value[last...]
+        guard !tail.contains("${") else { throw unterminated }
+        result += tail
+        return result
     }
 
     public static func filterEnvironment(

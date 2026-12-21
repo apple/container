@@ -271,15 +271,24 @@ struct PluginLoaderTest {
             "CONTAINER_LOG_ROOT": "/var/log/container",
             "CONTAINER_OTHER": "/other",
         ]
-        let value = "${CONTAINER_APP_ROOT}/plugin/lib:${CONTAINER_INSTALL_ROOT}/lib:${CONTAINER_LOG_ROOT}:${CONTAINER_OTHER}"
-        let expanded = PluginLoader.expandRoots(in: value, environment: roots)
-        #expect(expanded == "/app root/plugin/lib:/usr/local/lib:/var/log/container:${CONTAINER_OTHER}")
-        #expect(PluginLoader.expandRoots(in: "/usr/lib", environment: roots) == "/usr/lib")
+        let value = "${CONTAINER_APP_ROOT}/plugin/lib:${CONTAINER_INSTALL_ROOT}/lib:${CONTAINER_LOG_ROOT}"
+        let expanded = try PluginLoader.expandRoots(in: value, environment: roots)
+        #expect(expanded == "/app root/plugin/lib:/usr/local/lib:/var/log/container")
+        #expect(try PluginLoader.expandRoots(in: "/usr/lib", environment: roots) == "/usr/lib")
+    }
+
+    @Test
+    func testExpandRootsFailsClosed() async throws {
+        let roots = ["CONTAINER_APP_ROOT": "/app"]
+        for value in ["${CONTAINER_OTHER}/x", "${HOME}", "${}", "${CONTAINER_APP_ROOT", "/x/${", "$${CONTAINER_APP_ROOT"] {
+            #expect(throws: (any Error).self) { try PluginLoader.expandRoots(in: value, environment: roots) }
+        }
+        #expect(try PluginLoader.expandRoots(in: "$HOME $ {x}", environment: roots) == "$HOME $ {x}")
     }
 
     @Test
     func testExpandRootsLeavesUnsetRoot() async throws {
-        let expanded = PluginLoader.expandRoots(in: "${CONTAINER_LOG_ROOT}/x", environment: ["CONTAINER_APP_ROOT": "/app"])
+        let expanded = try PluginLoader.expandRoots(in: "${CONTAINER_LOG_ROOT}/x", environment: ["CONTAINER_APP_ROOT": "/app"])
         #expect(expanded == "${CONTAINER_LOG_ROOT}/x")
     }
 
