@@ -190,11 +190,10 @@ public struct Message: Sendable {
             let n = question.name.hasSuffix(".") ? String(question.name.dropLast()) : question.name
             bufferSize += (try DNSName(labels: n.isEmpty ? [] : n.split(separator: ".", omittingEmptySubsequences: false).map(String.init))).size + 4
         }
-        for answer in answers {
+        for record in answers + authorities + additional {
             // name + type + class + ttl + rdlen + rdata
-            let n = answer.name.hasSuffix(".") ? String(answer.name.dropLast()) : answer.name
-            let rdataSize = answer.type == .host ? 4 : 16
-            bufferSize += (try DNSName(labels: n.isEmpty ? [] : n.split(separator: ".", omittingEmptySubsequences: false).map(String.init))).size + 10 + rdataSize
+            let n = record.name.hasSuffix(".") ? String(record.name.dropLast()) : record.name
+            bufferSize += (try DNSName(labels: n.isEmpty ? [] : n.split(separator: ".", omittingEmptySubsequences: false).map(String.init))).size + 10 + record.rdataSize
         }
 
         var buffer = [UInt8](repeating: 0, count: bufferSize)

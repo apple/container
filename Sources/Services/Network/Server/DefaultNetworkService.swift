@@ -158,6 +158,11 @@ public actor DefaultNetworkService: NetworkService {
         }
     }
 
+    @Sendable
+    public func hasNames(below name: String) async -> Bool {
+        await allocator.hasNames(below: name)
+    }
+
     private func makeAttachment(hostname: String, index: UInt32, macAddress: MACAddress, status: NetworkStatus) throws -> Attachment {
         let address = IPv4Address(index)
         let subnet = status.ipv4Subnet

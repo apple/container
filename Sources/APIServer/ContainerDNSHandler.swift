@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 import ContainerAPIService
+import ContainerResource
 import ContainerizationExtras
 import DNSServer
 
@@ -23,7 +24,7 @@ struct ContainerDNSHandler: DNSHandler {
     private let networkService: NetworksService
     private let ttl: UInt32
 
-    public init(networkService: NetworksService, ttl: UInt32 = 5) {
+    public init(networkService: NetworksService, ttl: UInt32) {
         self.networkService = networkService
         self.ttl = ttl
     }
@@ -32,54 +33,39 @@ struct ContainerDNSHandler: DNSHandler {
         guard let question = query.questions.first else {
             return nil
         }
-        let record: ResourceRecord?
-        switch question.type {
-        case ResourceRecordType.host:
-            record = try await answerHost(question: question)
-        case ResourceRecordType.host6:
-            let result = try await answerHost6(question: question)
-            if result.record == nil && result.hostnameExists {
-                // Return NODATA (noError with empty answers) when hostname exists but has no IPv6.
-                // This is required because musl libc has issues when A record exists but AAAA returns NXDOMAIN.
-                // musl treats NXDOMAIN on AAAA as "domain doesn't exist" and fails DNS resolution entirely.
-                // NODATA correctly indicates "no IPv6 address available, but domain exists".
-                return Message(
-                    id: query.id,
-                    type: .response,
-                    returnCode: .noError,
-                    questions: query.questions,
-                    answers: []
-                )
-            }
-            record = result.record
-        default:
-            return Message(
-                id: query.id,
-                type: .response,
-                returnCode: .notImplemented,
-                questions: query.questions,
-                answers: []
-            )
-        }
 
-        guard let record else {
+        var answers = [ResourceRecord]()
+        if let attachment = try await networkService.lookup(hostname: question.name) {
+            switch question.type {
+            case ResourceRecordType.host:
+                answers.append(try answerHost(question: question, attachment: attachment))
+            case ResourceRecordType.host6:
+                if let record = try answerHost6(question: question, attachment: attachment) {
+                    answers.append(record)
+                }
+            default:
+                break
+            }
+        } else if await !networkService.hasNames(below: question.name) {
             return nil
         }
 
+        // No answers is NODATA (noError with empty answers). A name that resolves needs it for
+        // the record types it does not have, and a name that only has a hostname or an alias
+        // below it needs it for every record type. NXDOMAIN would tell a resolver that nothing
+        // exists at or below the name (RFC 8020), and musl libc fails the whole lookup when the
+        // AAAA query gets NXDOMAIN.
         return Message(
             id: query.id,
             type: .response,
             returnCode: .noError,
             questions: query.questions,
-            answers: [record]
+            answers: answers
         )
     }
 
-    private func answerHost(question: Question) async throws -> ResourceRecord? {
-        guard let ipAllocation = try await networkService.lookup(hostname: question.name) else {
-            return nil
-        }
-        let ipv4 = ipAllocation.ipv4Address.address.description
+    private func answerHost(question: Question, attachment: Attachment) throws -> ResourceRecord {
+        let ipv4 = attachment.ipv4Address.address.description
         guard let ip = try? IPv4Address(ipv4) else {
             throw DNSResolverError.serverError("failed to parse IP address: \(ipv4)")
         }
@@ -87,18 +73,15 @@ struct ContainerDNSHandler: DNSHandler {
         return HostRecord<IPv4Address>(name: question.name, ttl: ttl, ip: ip)
     }
 
-    private func answerHost6(question: Question) async throws -> (record: ResourceRecord?, hostnameExists: Bool) {
-        guard let ipAllocation = try await networkService.lookup(hostname: question.name) else {
-            return (nil, false)
-        }
-        guard let ipv6Address = ipAllocation.ipv6Address else {
-            return (nil, true)
+    private func answerHost6(question: Question, attachment: Attachment) throws -> ResourceRecord? {
+        guard let ipv6Address = attachment.ipv6Address else {
+            return nil
         }
         let ipv6 = ipv6Address.address.description
         guard let ip = try? IPv6Address(ipv6) else {
             throw DNSResolverError.serverError("failed to parse IPv6 address: \(ipv6)")
         }
 
-        return (HostRecord<IPv6Address>(name: question.name, ttl: ttl, ip: ip), true)
+        return HostRecord<IPv6Address>(name: question.name, ttl: ttl, ip: ip)
     }
 }

@@ -83,4 +83,28 @@ extension NetworkMatchSelector {
         }
         return selector.best
     }
+
+    /// Returns whether any source has a name below a name.
+    ///
+    /// The sources are asked in order, and the search stops at the first one that has a name. A source
+    /// that throws is skipped, and reported to `onFailure`, as in `select(from:onFailure:)`.
+    ///
+    /// - Parameters:
+    ///   - sources: The networks to ask, each with a name for reporting and a function that does the check.
+    ///   - onFailure: Called with the name of a source and the error when a source throws.
+    static func hasNames(
+        in sources: [(name: String, hasNames: @Sendable () async throws -> Bool)],
+        onFailure: @Sendable (String, any Error) -> Void
+    ) async -> Bool {
+        for source in sources {
+            do {
+                if try await source.hasNames() {
+                    return true
+                }
+            } catch {
+                onFailure(source.name, error)
+            }
+        }
+        return false
+    }
 }

@@ -19,6 +19,7 @@ public enum NetworkKeys: String {
     case aliases
     case attachment
     case baseLabelCount
+    case hasNamesBelow
     case hostname
     case macAddress
     case matchKind

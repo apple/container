@@ -38,6 +38,8 @@ extension APIServer {
         static let listenAddress = "127.0.0.1"
         static let localhostDNSPort = 1053
         static let dnsPort = 2053
+        /// How long a resolver may cache an answer for a container name, in seconds.
+        static let dnsTTL: UInt32 = 5
 
         @Flag(name: .long, help: "Enable debug logging")
         var debug = false
@@ -109,7 +111,23 @@ extension APIServer {
 
                     // start up host table DNS
                     group.addTask {
-                        let hostsResolver = ContainerDNSHandler(networkService: networkService)
+                        var hostsResolver: DNSHandler = ContainerDNSHandler(networkService: networkService, ttl: Self.dnsTTL)
+                        // The server is authoritative for the default domain. Negative answers
+                        // get the TTL of the address records.
+                        if let domain = containerSystemConfig.dns.domain {
+                            do {
+                                hostsResolver = try AuthoritativeResolver(handler: hostsResolver, zone: DNSName(domain), ttl: Self.dnsTTL)
+                            } catch {
+                                // Names still resolve, as they do with no default domain.
+                                log.warning(
+                                    "default DNS domain is not a valid zone, answers will not be authoritative",
+                                    metadata: [
+                                        "domain": "\(domain)",
+                                        "error": "\(error)",
+                                    ]
+                                )
+                            }
+                        }
                         let nxDomainResolver = NxDomainResolver()
                         let compositeResolver = CompositeResolver(handlers: [hostsResolver, nxDomainResolver])
                         let hostsQueryValidator = StandardQueryValidator(handler: compositeResolver)
