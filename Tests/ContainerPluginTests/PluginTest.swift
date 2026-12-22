@@ -52,7 +52,7 @@ struct PluginTest {
         let config = PluginConfig(
             abstract: "abstract",
             author: "Ted Klondike",
-            servicesConfig: .init(
+            servicesConfig: try .init(
                 loadAtBoot: false,
                 runAtLoad: false,
                 services: [
@@ -92,7 +92,7 @@ struct PluginTest {
         let config = PluginConfig(
             abstract: "abstract",
             author: "Ted Klondike",
-            servicesConfig: .init(
+            servicesConfig: try .init(
                 loadAtBoot: true,
                 runAtLoad: true,
                 services: [
