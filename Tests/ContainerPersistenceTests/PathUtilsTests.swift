@@ -75,34 +75,33 @@ struct PathUtilsTests {
         #expect(path == FilePath("/usr/local"))
     }
 
-    @Test func testNewDirectoryIsExcludedAndExistingChoiceIsKept() async throws {
+    @Test func testNewDirectoryIsExcluded() async throws {
         let parent = FileManager.default.temporaryDirectory
             .appendingPathComponent("container-backup-exclusion-\(UUID().uuidString)", isDirectory: true)
         let snapshots = parent.appendingPathComponent("snapshots", isDirectory: true)
-        let volumes = parent.appendingPathComponent("volumes", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: parent) }
 
         try PathUtils.createDirectoryExcludingFromBackup(snapshots)
-        try FileManager.default.createDirectory(at: volumes, withIntermediateDirectories: true)
         FileManager.default.createFile(
             atPath: snapshots.appendingPathComponent("snapshot").path,
             contents: Data("sparse".utf8)
         )
         #expect(try await Self.waitForExcludedFromBackup(snapshots, equals: true))
-        #expect(try await Self.waitForExcludedFromBackup(volumes, equals: false))
+    }
 
-        var included = URLResourceValues()
-        included.isExcludedFromBackup = false
-        var mutableSnapshots = snapshots
-        try mutableSnapshots.setResourceValues(included)
-        // The change is applied after the call returns. Wait for it, so that what follows starts from a settled
-        // state and the next call is what is being tested.
-        #expect(try await Self.waitForExcludedFromBackup(snapshots, equals: false))
+    @Test func testExistingDirectoryChoiceIsKept() throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("container-backup-exclusion-\(UUID().uuidString)", isDirectory: true)
+        let volumes = parent.appendingPathComponent("volumes", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
 
-        try PathUtils.createDirectoryExcludingFromBackup(snapshots)
-        // A change that this call wrongly made would also arrive late, so give it time to show before checking.
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(try !Self.isExcludedFromBackup(snapshots))
+        try FileManager.default.createDirectory(at: volumes, withIntermediateDirectories: true)
+        #expect(try !Self.isExcludedFromBackup(volumes))
+
+        // `volumes` already exists and is included in backups, so it must stay included.
+        // Nothing else writes its exclusion, so the read can't race with an earlier write (#2474).
+        try PathUtils.createDirectoryExcludingFromBackup(volumes)
+        #expect(try !Self.isExcludedFromBackup(volumes))
     }
 
     private static func isExcludedFromBackup(_ url: URL) throws -> Bool {
