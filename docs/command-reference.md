@@ -1398,6 +1398,35 @@ container machine delete [--debug] <id>
 
 No options.
 
+### `container machine copy (cp)`
+
+Copies files or folders between a container machine and the local filesystem.
+
+**Usage**
+
+```bash
+container machine copy [--debug] <source> <destination>
+```
+
+**Arguments**
+
+*   `<source>`: Source path (`<machine>:<path>` or local path)
+*   `<destination>`: Destination path (`<machine>:<path>` or local path)
+
+**Options**
+
+No options.
+
+**Examples**
+
+```bash
+# copy a local file into a container machine
+container machine cp ./hello.txt my-machine:/tmp/hello.txt
+
+# copy a file from a container machine to the local filesystem
+container machine cp my-machine:/tmp/hello.txt ./hello.txt
+```
+
 ## System Management
 
 System commands manage the container apiserver, logs, DNS settings and kernel. These are only available on macOS hosts.
