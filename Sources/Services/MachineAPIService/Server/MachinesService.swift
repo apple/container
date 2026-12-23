@@ -370,6 +370,9 @@ public actor MachinesService {
                 virtualization: bootConfig.virtualization,
             )
 
+            if let runtime = bootConfig.runtime {
+                config.runtimeHandler = runtime
+            }
             config.resources.cpus = bootConfig.cpus
             config.resources.cpuOverhead = 0
             config.resources.memoryInBytes = bootConfig.memory.toUInt64(unit: .bytes)
