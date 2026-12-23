@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationError
 import ContainerizationOS
 import Darwin
 import Foundation
@@ -280,6 +281,18 @@ extension PluginLoader {
                 : FilePath(FileManager.default.currentDirectoryPath).appending(logRoot.components).string
         }
 
+        let roots = env
+        for (key, value) in serviceConfig.environment ?? [:] {
+            do {
+                env[key] = try Self.expandRoots(in: value, environment: roots)
+            } catch {
+                throw ContainerizationError(
+                    .invalidArgument,
+                    message: "plugin \(plugin.name): invalid value for environment variable \(key): \(error)"
+                )
+            }
+        }
+
         let processedArgs = (args ?? ["start"]) + (resourceURL.map { ["--resources", $0.path] } ?? []) + (debug ? ["--debug"] : [])
         let plist = LaunchPlist(
             label: id,
@@ -306,6 +319,33 @@ extension PluginLoader {
         let label = "\(domain)/\(plugin.getLaunchdLabel(instanceId: instanceId))"
         log?.info("Deregistering plugin", metadata: ["id": "\(plugin.getLaunchdLabel(instanceId: instanceId))"])
         try ServiceManager.deregister(fullServiceLabel: label)
+    }
+
+    /// Replaces `${CONTAINER_APP_ROOT}`, `${CONTAINER_INSTALL_ROOT}` and `${CONTAINER_LOG_ROOT}` in a
+    /// plugin environment value with the roots in `environment`.
+    ///
+    /// Any other `${...}` reference, a root that `environment` does not have (such as the log root when
+    /// it is not set), or a `${` with no closing `}`, is an error.
+    static func expandRoots(in value: String, environment: [String: String]) throws -> String {
+        let allowed: Set<String> = [ApplicationRoot.environmentName, InstallRoot.environmentName, LogRoot.environmentName]
+        let unterminated = ContainerizationError(.invalidArgument, message: "unterminated \"${\" in environment value \"\(sanitizeForLogging(value))\"")
+        var result = ""
+        var last = value.startIndex
+        for match in value.matches(of: #/\$\{([^}]*)\}/#) {
+            let literal = value[last..<match.range.lowerBound]
+            guard !literal.contains("${") else { throw unterminated }
+            let name = String(match.output.1)
+            guard allowed.contains(name), let path = environment[name] else {
+                throw ContainerizationError(
+                    .invalidArgument, message: "unknown or unset reference \"${\(sanitizeForLogging(name))}\" in environment value \"\(sanitizeForLogging(value))\"")
+            }
+            result += literal + path
+            last = match.range.upperBound
+        }
+        let tail = value[last...]
+        guard !tail.contains("${") else { throw unterminated }
+        result += tail
+        return result
     }
 
     public static func filterEnvironment(

@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 //
+import ContainerizationError
 import Foundation
 import TOML
 
@@ -81,6 +82,65 @@ public struct PluginConfig: Sendable, Codable {
         /// An optional parameter that include any command line arguments
         /// that must be passed to the plugin binary when it is loaded.
         public let defaultArguments: [String]
+        /// Environment variables to set on the plugin process, on top of the ones the
+        /// plugin loader provides. A value may contain `${CONTAINER_APP_ROOT}`,
+        /// `${CONTAINER_INSTALL_ROOT}` or `${CONTAINER_LOG_ROOT}`, which are replaced with
+        /// the roots the plugin runs under.
+        public let environment: [String: String]?
+
+        public init(
+            loadAtBoot: Bool,
+            runAtLoad: Bool,
+            services: [Service],
+            defaultArguments: [String],
+            environment: [String: String]? = nil
+        ) throws {
+            try Self.validate(environment: environment)
+            self.loadAtBoot = loadAtBoot
+            self.runAtLoad = runAtLoad
+            self.services = services
+            self.defaultArguments = defaultArguments
+            self.environment = environment
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            do {
+                try self.init(
+                    loadAtBoot: container.decode(Bool.self, forKey: .loadAtBoot),
+                    runAtLoad: container.decode(Bool.self, forKey: .runAtLoad),
+                    services: container.decode([Service].self, forKey: .services),
+                    defaultArguments: container.decode([String].self, forKey: .defaultArguments),
+                    environment: container.decodeIfPresent([String: String].self, forKey: .environment)
+                )
+            } catch let error as ContainerizationError {
+                throw DecodingError.dataCorruptedError(forKey: .environment, in: container, debugDescription: "\(error)")
+            }
+        }
+
+        /// Checks the names in a plugin's environment table. Only the memberwise initializer calls it,
+        /// and decoding goes through that initializer, so a `ServicesConfig` can never hold an invalid name.
+        private static func validate(environment: [String: String]?) throws {
+            for key in (environment ?? [:]).keys.sorted() {
+                guard isValidEnvironmentName(key) else {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "environment variable name \"\(sanitizeForLogging(key))\" must match [A-Za-z_][A-Za-z0-9_]*"
+                    )
+                }
+                // The CONTAINER_ prefix is reserved for the plugin loader.
+                guard !key.hasPrefix("CONTAINER_") else {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "environment variable \(key) uses the CONTAINER_ prefix, which is reserved for the plugin loader"
+                    )
+                }
+            }
+        }
+
+        private static func isValidEnvironmentName(_ name: String) -> Bool {
+            name.wholeMatch(of: #/[A-Za-z_][A-Za-z0-9_]*/#) != nil
+        }
     }
 
     /// Short description of the plugin surface. This will be displayed as the
