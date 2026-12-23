@@ -507,6 +507,7 @@ let package = Package(
             name: "ContainerNetworkServerTests",
             dependencies: [
                 .product(name: "ContainerizationExtras", package: "containerization"),
+                .product(name: "Logging", package: "swift-log"),
                 "ContainerNetworkClient",
                 "ContainerNetworkServer",
                 "ContainerResource",
