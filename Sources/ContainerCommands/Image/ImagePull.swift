@@ -83,14 +83,16 @@ extension Application {
                 totalTasks: 2
             )
 
-            let progress = ProgressBar(config: progressConfig)
+            let progress = ProgressBar(config: progressConfig, statusTitle: "Pull \(reference)")
+            var succeeded = false
             defer {
                 progress.finish()
+                progress.reportCompletion(success: succeeded)
             }
-            progress.start()
-
             progress.set(description: "Fetching image")
+            progress.setProgramStatusMessage("Fetching")
             progress.set(itemsName: "blobs")
+            progress.start()
             let taskManager = ProgressTaskCoordinator()
             let fetchTask = await taskManager.startTask()
             let image = try await ClientImage.pull(
@@ -100,11 +102,12 @@ extension Application {
             )
 
             progress.set(description: "Unpacking image")
+            progress.setProgramStatusMessage("Unpacking")
             progress.set(itemsName: "entries")
             let unpackTask = await taskManager.startTask()
             try await image.unpack(platform: p, progressUpdate: ProgressTaskCoordinator.handler(for: unpackTask, from: progress.handler))
             await taskManager.finish()
-            progress.finish()
+            succeeded = true
         }
     }
 }
