@@ -22,6 +22,7 @@ import ContainerizationExtras
 import CryptoKit
 import Foundation
 import Logging
+import SystemPackage
 import TerminalProgress
 
 public actor KernelService {
@@ -66,15 +67,23 @@ public actor KernelService {
         let kFile = url.resolvingSymlinksInPath()
         let destPath = self.kernelDirectory.appendingPathComponent(kFile.lastPathComponent)
         if force {
-            do {
-                try FileManager.default.removeItem(at: destPath)
-            } catch let error as NSError {
-                guard error.code == NSFileNoSuchFileError else {
-                    throw error
-                }
+            // Copy beside the destination and rename over it. Removing the installed kernel
+            // first would leave nothing behind when the copy then fails.
+            let destination = FilePath(destPath.path(percentEncoded: false))
+            let staged = destination.removingLastComponent().appending(".\(kFile.lastPathComponent).\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(atPath: staged.string) }
+            try FileManager.default.copyItem(atPath: kFile.path(percentEncoded: false), toPath: staged.string)
+            try Task.checkCancellation()
+            guard rename(staged.string, destination.string) == 0 else {
+                let err = errno
+                throw ContainerizationError(
+                    .internalError,
+                    message: "failed to install kernel at '\(destination)': \(String(cString: strerror(err)))"
+                )
             }
+        } else {
+            try FileManager.default.copyItem(at: kFile, to: destPath)
         }
-        try FileManager.default.copyItem(at: kFile, to: destPath)
         try Task.checkCancellation()
         do {
             try self.setDefaultKernel(name: kFile.lastPathComponent, platform: platform)
