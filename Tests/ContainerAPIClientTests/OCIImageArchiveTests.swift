@@ -20,7 +20,7 @@ import ContainerizationOCI
 import Foundation
 import Testing
 
-@testable import ContainerCommands
+@testable import ContainerAPIClient
 
 struct OCIImageArchiveTests {
     private enum Member {
