@@ -237,7 +237,7 @@ extension Application {
             }
         }
 
-        private static func collectStats(client: ContainerClient, for containers: [ContainerSnapshot]) async throws -> [StatsSnapshot] {
+        static func collectStats(client: ContainerClient, for containers: [ContainerSnapshot]) async throws -> [StatsSnapshot] {
             var snapshots: [StatsSnapshot] = []
             let clock = ContinuousClock()
 
@@ -357,7 +357,7 @@ extension Application {
             return TableOutput(rows: rows).format()
         }
 
-        private static func clearScreen() {
+        static func clearScreen() {
             // Move cursor to home position and clear from cursor to end of screen
             print("\u{001B}[H\u{001B}[J", terminator: "")
             fflush(stdout)
