@@ -873,26 +873,20 @@ public struct Parser {
 
             let absoluteHostPath = FilePathOps.absolutePath(FilePath(hostPath))
 
-            if FileManager.default.fileExists(atPath: absoluteHostPath.string) {
-                do {
-                    let attrs = try FileManager.default.attributesOfItem(atPath: absoluteHostPath.string)
-                    if let fileType = attrs[.type] as? FileAttributeType, fileType == .typeSocket {
-                        throw ContainerizationError(
-                            .invalidArgument,
-                            message: "host socket \(absoluteHostPath) already exists and may be in use")
-                    }
-                    if let fileType = attrs[.type] as? FileAttributeType, fileType == .typeDirectory {
-                        throw ContainerizationError(
-                            .invalidArgument,
-                            message: "host socket path \(absoluteHostPath) is a directory")
-                    }
-                    // If it exists but is not a socket, we can remove it and create socket
-                    try FileManager.default.removeItem(atPath: absoluteHostPath.string)
-                } catch let error as ContainerizationError {
-                    throw error
-                } catch {
-                    // For other file system errors, continue with creation
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: absoluteHostPath.string) {
+                if let fileType = attrs[.type] as? FileAttributeType, fileType == .typeSocket {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "host socket \(absoluteHostPath) already exists and may be in use")
                 }
+                if let fileType = attrs[.type] as? FileAttributeType, fileType == .typeDirectory {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "host socket path \(absoluteHostPath) is a directory")
+                }
+                throw ContainerizationError(
+                    .invalidArgument,
+                    message: "host path \(absoluteHostPath) already exists and is not a socket; refusing to overwrite")
             }
 
             let hostDir = absoluteHostPath.removingLastComponent()
