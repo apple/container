@@ -25,6 +25,13 @@ import Logging
 
 /// A `NodeProvisioner` that runs a cluster node as a Linux container on the same host.
 public struct LinuxNodeProvisioner: NodeProvisioner {
+    /// Rosetta runs amd64 binaries in nodes on Apple silicon; other hosts don't have it.
+    #if arch(arm64)
+    static let hostSupportsRosetta = true
+    #else
+    static let hostSupportsRosetta = false
+    #endif
+
     public let name: String
     public let roles: [String]
 
@@ -130,7 +137,7 @@ public struct LinuxNodeProvisioner: NodeProvisioner {
             readOnly: false,
             readonlyPaths: [],
             remove: remove,
-            rosetta: true,
+            rosetta: Self.hostSupportsRosetta,
             runtime: nil,
             ssh: false,
             shmSize: nil,
