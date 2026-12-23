@@ -86,9 +86,20 @@ extension Bundle {
         containerRootFilesystem: Filesystem? = nil,
         options: ContainerCreateOptions? = nil
     ) throws -> Bundle {
+        // `copyItem` copies a symbolic link as a link, and a link with a relative target would then point at a
+        // file that isn't in the bundle. Copy the file that the kernel path resolves to, as `KernelService` does.
+        let kernelFile = kernel.path.resolvingSymlinksInPath()
+        // A link whose target is missing can't be resolved, so it is still a link here and `fileExists` follows it.
+        guard FileManager.default.fileExists(atPath: kernelFile.path) else {
+            throw ContainerizationError(.notFound, message: "kernel file not found at path \(kernel.path.path)")
+        }
+        guard (try? kernelFile.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else {
+            throw ContainerizationError(.invalidArgument, message: "kernel at path \(kernel.path.path) is not a regular file")
+        }
+
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
         let kbin = path.appendingPathComponent(Self.kernelBinaryFilename)
-        try FileManager.default.copyItem(at: kernel.path, to: kbin)
+        try FileManager.default.copyItem(at: kernelFile, to: kbin)
         var k = kernel
         k.path = kbin
         try write(path.appendingPathComponent(Self.kernelFilename), value: k)

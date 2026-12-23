@@ -314,7 +314,10 @@ public struct Parser {
             if label.isEmpty {
                 throw ContainerizationError(.invalidArgument, message: "label cannot be an empty string")
             }
-            let parts = label.split(separator: "=", maxSplits: 2)
+            // Split on the first '=' only: a label value may itself contain
+            // '=' (e.g. `--label rule=Host(`x`)&&Path(`/`)` or
+            // `--label config=key=value`), matching `docker run --label`.
+            let parts = label.split(separator: "=", maxSplits: 1)
             switch parts.count {
             case 1:
                 result[String(parts[0])] = ""
@@ -458,8 +461,11 @@ public struct Parser {
         }
         var directives = defaultDirectives
         for part in parts {
-            let keyVal = part.split(separator: "=", maxSplits: 2)
-            var key = String(keyVal[0])
+            let keyVal = part.split(separator: "=", maxSplits: 1)
+            guard let first = keyVal.first else {
+                throw ContainerizationError(.invalidArgument, message: "invalid directive format \(part) in \(mount)")
+            }
+            var key = String(first)
             var skipValue = false
             switch key {
             case "type", "size", "mode":
@@ -677,9 +683,15 @@ public struct Parser {
             if fs.destination.isEmpty {
                 throw ContainerizationError(.invalidArgument, message: "mount destination cannot be empty")
             }
+            guard FilePath(fs.destination).isAbsolute else {
+                throw ContainerizationError(.invalidArgument, message: "\(fs.destination) is not an absolute path")
+            }
         case .volume(let vol):
             if vol.destination.isEmpty {
                 throw ContainerizationError(.invalidArgument, message: "volume destination cannot be empty")
+            }
+            guard FilePath(vol.destination).isAbsolute else {
+                throw ContainerizationError(.invalidArgument, message: "\(vol.destination) is not an absolute path")
             }
         // Volume name validation already done during parsing
         }
@@ -792,13 +804,13 @@ public struct Parser {
             throw ContainerizationError(.invalidArgument, message: "invalid publish container port: \(containerPortText)")
         }
 
-        guard hostPortRangeStart > 1,
+        guard hostPortRangeStart >= 1,
             hostPortRangeStart <= hostPortRangeEnd
         else {
             throw ContainerizationError(.invalidArgument, message: "invalid publish host port range: \(hostPortText)")
         }
 
-        guard containerPortRangeStart > 1,
+        guard containerPortRangeStart >= 1,
             containerPortRangeStart <= containerPortRangeEnd
         else {
             throw ContainerizationError(.invalidArgument, message: "invalid publish container port range: \(containerPortText)")
@@ -861,21 +873,20 @@ public struct Parser {
 
             let absoluteHostPath = FilePathOps.absolutePath(FilePath(hostPath))
 
-            if FileManager.default.fileExists(atPath: absoluteHostPath.string) {
-                do {
-                    let attrs = try FileManager.default.attributesOfItem(atPath: absoluteHostPath.string)
-                    if let fileType = attrs[.type] as? FileAttributeType, fileType == .typeSocket {
-                        throw ContainerizationError(
-                            .invalidArgument,
-                            message: "host socket \(absoluteHostPath) already exists and may be in use")
-                    }
-                    // If it exists but is not a socket, we can remove it and create socket
-                    try FileManager.default.removeItem(atPath: absoluteHostPath.string)
-                } catch let error as ContainerizationError {
-                    throw error
-                } catch {
-                    // For other file system errors, continue with creation
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: absoluteHostPath.string) {
+                if let fileType = attrs[.type] as? FileAttributeType, fileType == .typeSocket {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "host socket \(absoluteHostPath) already exists and may be in use")
                 }
+                if let fileType = attrs[.type] as? FileAttributeType, fileType == .typeDirectory {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "host socket path \(absoluteHostPath) is a directory")
+                }
+                throw ContainerizationError(
+                    .invalidArgument,
+                    message: "host path \(absoluteHostPath) already exists and is not a socket; refusing to overwrite")
             }
 
             let hostDir = absoluteHostPath.removingLastComponent()

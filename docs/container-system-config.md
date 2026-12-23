@@ -71,6 +71,7 @@ Resources and image used for the builder VM that runs `container build`.
 | `cpus`    | `Int`       | `2`                                                  | CPU count for the builder VM.                                              |
 | `memory`  | [MemorySize](#memorysize-format)  | `"2048mb"`                                           | RAM allocation for the builder VM. |
 | `image`   | `String`    | `ghcr.io/apple/container-builder-shim/builder:<tag>` | Reference for the builder image. The tag segment is taken from the project's bundled `container-builder-shim` version. |
+| `debug`   | `Bool`      | `false`                                              | Run the builder with debug logging, and with debug and profiling endpoints (pprof on port 10000, BuildKit on port 10001) that are reachable at the builder's address without authentication. `container builder start --debug` and `container build --debug` turn it on too. A builder that is running with a different setting is recreated, which stops any build in progress. |
 
 To prevent the use of Rosetta translation during container builds on a Mac with Apple
 silicon, set `rosetta = false`:
@@ -80,7 +81,8 @@ silicon, set `rosetta = false`:
 rosetta = false
 ```
 
-This ensures builds only produce native arm64 images, with no x86_64 emulation.
+For newly created builders using the default builder image, this selects QEMU
+instead of Rosetta for x86_64 (amd64) emulation.
 
 ## `[container]`
 

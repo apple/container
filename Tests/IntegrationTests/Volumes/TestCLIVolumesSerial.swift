@@ -43,13 +43,61 @@ struct TestCLIVolumesSerial {
             let list = try f.run(["volume", "list", "--quiet"]).check().output
             #expect(list.contains(v1) && list.contains(v2))
 
-            let result = try f.run(["volume", "prune"]).check()
+            let result = try f.run(["volume", "prune", "--all"]).check()
             #expect(result.output.contains(v1))
             #expect(result.output.contains(v2))
             #expect(result.error.contains("Reclaimed"))
 
             let listAfter = try f.run(["volume", "list", "--quiet"]).check().output
             #expect(!listAfter.contains(v1) && !listAfter.contains(v2))
+        }
+    }
+
+    @Test func testVolumePruneAnonymousByDefault() async throws {
+        try await ContainerFixture.with { f in
+            let named = "\(f.testID)-named"
+            let cInUse = "\(f.testID)-c-inuse"
+            let cRemoved = "\(f.testID)-c-removed"
+            try f.doPull(alpine)
+            f.addCleanup {
+                try? f.doStop(cInUse)
+                try? f.doRemoveIfExists(cInUse, force: true, ignoreFailure: true)
+                try? f.doStop(cRemoved)
+                try? f.doRemoveIfExists(cRemoved, force: true, ignoreFailure: true)
+                f.doVolumeDeleteIfExists(named)
+            }
+
+            try f.doVolumeCreate(named)
+
+            try await f.doLongRun(name: cInUse, image: alpine, args: ["-v", "/data"], autoRemove: false, waitUntilRunning: true)
+            let inUseAnonVolumes = try f.getContainerMountedVolumeNames(cInUse)
+            try #require(inUseAnonVolumes.count == 1, "expected one anonymous volume on running container")
+            let anonInUse = inUseAnonVolumes[0]
+            f.addCleanup { f.doVolumeDeleteIfExists(anonInUse) }
+
+            try await f.doLongRun(name: cRemoved, image: alpine, args: ["-v", "/data"], autoRemove: false, waitUntilRunning: true)
+            let removedAnonVolumes = try f.getContainerMountedVolumeNames(cRemoved)
+            try #require(removedAnonVolumes.count == 1, "expected one anonymous volume on stopped container")
+            let anonUnused = removedAnonVolumes[0]
+            f.addCleanup { f.doVolumeDeleteIfExists(anonUnused) }
+
+            try f.doStop(cRemoved)
+            try f.doRemove(cRemoved)
+
+            let defaultResult = try f.run(["volume", "prune"]).check()
+            #expect(defaultResult.output.contains(anonUnused))
+            #expect(!(try f.volumeExists(anonUnused)), "unreferenced anonymous volume should be pruned by default")
+            #expect(try f.volumeExists(anonInUse), "in-use anonymous volume should NOT be pruned")
+            #expect(try f.volumeExists(named), "named volume should NOT be pruned without --all")
+
+            let allResult = try f.run(["volume", "prune", "-a"]).check()
+            #expect(allResult.output.contains(named))
+            #expect(!(try f.volumeExists(named)), "named volume should be pruned with -a")
+            #expect(try f.volumeExists(anonInUse), "in-use anonymous volume should NOT be pruned with -a")
+
+            try f.doStop(cInUse)
+            try? f.doRemoveIfExists(cInUse, force: true, ignoreFailure: true)
+            f.doVolumeDeleteIfExists(anonInUse)
         }
     }
 
@@ -71,7 +119,7 @@ struct TestCLIVolumesSerial {
             try f.doVolumeCreate(vUnused)
             try await f.doLongRun(name: c, image: image, args: ["-v", "\(vInUse):/data"], autoRemove: false, waitUntilRunning: true)
 
-            try f.run(["volume", "prune"]).check()
+            try f.run(["volume", "prune", "--all"]).check()
 
             let listAfter = try f.run(["volume", "list", "--quiet"]).check().output
             #expect(listAfter.contains(vInUse), "in-use volume should NOT be pruned")
@@ -98,11 +146,11 @@ struct TestCLIVolumesSerial {
             try f.doCreate(name: c, image: image, volumes: ["\(vol):/data"])
             try await Task.sleep(for: .seconds(1))
 
-            try f.run(["volume", "prune"]).check()
+            try f.run(["volume", "prune", "--all"]).check()
             #expect(try f.volumeExists(vol), "volume attached to stopped container should NOT be pruned")
 
             try? f.doRemoveIfExists(c, force: true, ignoreFailure: true)
-            try f.run(["volume", "prune"]).check()
+            try f.run(["volume", "prune", "--all"]).check()
             #expect(!(try f.volumeExists(vol)), "volume should be pruned after container is deleted")
         }
     }

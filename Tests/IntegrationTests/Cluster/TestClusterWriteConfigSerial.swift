@@ -20,6 +20,8 @@ import SystemPackage
 import Testing
 import Yams
 
+/// The kubeconfig only needs the API server, so these clusters skip the CNI: `create` then
+/// returns without waiting for the node and CoreDNS to become ready.
 @Suite(.serialized)
 struct TestClusterWriteConfigSerial {
 
@@ -62,7 +64,7 @@ struct TestClusterWriteConfigSerial {
     @Test func testWriteConfigMergesContext() async throws {
         try await ContainerFixture.with { f in
             let name = "cluster-\(f.testID)"
-            try f.createCluster(name: name)
+            try f.createCluster(name: name, args: ["--cni", "NONE"])
 
             print("[cluster-cfg] cluster write-config --name \(name)")
             let writeResult = try f.run(["cluster", "write-config", "--name", name])
@@ -89,7 +91,7 @@ struct TestClusterWriteConfigSerial {
     @Test func testWriteConfigIsIdempotent() async throws {
         try await ContainerFixture.with { f in
             let name = "cluster-\(f.testID)"
-            try f.createCluster(name: name)
+            try f.createCluster(name: name, args: ["--cni", "NONE"])
 
             print("[cluster-cfg] cluster write-config --name \(name) (first)")
             _ = try f.run(["cluster", "write-config", "--name", name])
@@ -108,7 +110,7 @@ struct TestClusterWriteConfigSerial {
     @Test func testDeleteClusterCleansUpKubeconfig() async throws {
         try await ContainerFixture.with { f in
             let name = "cluster-\(f.testID)"
-            try f.createCluster(name: name)
+            try f.createCluster(name: name, args: ["--cni", "NONE"])
 
             print("[cluster-cfg] cluster write-config --name \(name)")
             _ = try f.run(["cluster", "write-config", "--name", name])

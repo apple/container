@@ -107,7 +107,6 @@ public struct Builder: Sendable {
     }
 
     // TODO
-    // - Symlinks in build context dir
     // - cache-to, cache-from
     // - output (other than the default OCI image output, e.g., local, tar, Docker)
     public func build(_ config: BuildConfig) async throws {
@@ -194,7 +193,7 @@ public struct Builder: Sendable {
 
             let pairs = input.components(separatedBy: ",")
             for pair in pairs {
-                let parts = pair.components(separatedBy: "=")
+                let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                 guard parts.count == 2 else { continue }
 
                 let key = parts[0].trimmingCharacters(in: .whitespaces)

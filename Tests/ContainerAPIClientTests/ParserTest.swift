@@ -111,6 +111,15 @@ struct ParserTest {
     }
 
     @Test
+    func testPublishPortOne() throws {
+        let result = try Parser.publishPorts(["127.0.0.1:1:1/tcp"])
+        #expect(result.count == 1)
+        #expect(result[0].hostPort == UInt16(1))
+        #expect(result[0].containerPort == UInt16(1))
+        #expect(result[0].count == 1)
+    }
+
+    @Test
     func testPublishPortInvalidProtocol() throws {
         #expect {
             _ = try Parser.publishPorts(["8080:8000/sctp"])
@@ -332,6 +341,109 @@ struct ParserTest {
     }
 
     @Test
+    func testPublishSocketExistingDirectoryIsNotRemoved() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-publish-socket-dir-\(UUID().uuidString)")
+        let tempFile = tempDir.appendingPathComponent("keep.txt")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try "test content".write(to: tempFile, atomically: true, encoding: .utf8)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        #expect {
+            _ = try Parser.publishSocket("\(tempDir.path):/var/run/app.sock")
+        } throws: { error in
+            guard let error = error as? ContainerizationError else {
+                return false
+            }
+            return error.description.contains("is a directory")
+        }
+        #expect(FileManager.default.fileExists(atPath: tempFile.path))
+    }
+
+    @Test
+    func testPublishSocketExistingRegularFileIsNotRemoved() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-publish-socket-file-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let filePath = tempDir.appendingPathComponent("config.txt").path
+        let testContent = "critical user data"
+        try testContent.write(toFile: filePath, atomically: true, encoding: .utf8)
+
+        #expect {
+            _ = try Parser.publishSocket("\(filePath):/var/run/app.sock")
+        } throws: { error in
+            guard let error = error as? ContainerizationError else {
+                return false
+            }
+            return error.description.contains("is not a socket; refusing to overwrite")
+        }
+
+        #expect(FileManager.default.fileExists(atPath: filePath))
+        let remainingContent = try String(contentsOfFile: filePath, encoding: .utf8)
+        #expect(remainingContent == testContent)
+    }
+
+    @Test
+    func testPublishSocketExistingSymlinkIsNotRemoved() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-publish-socket-symlink-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let targetFile = tempDir.appendingPathComponent("target.txt").path
+        let symlinkPath = tempDir.appendingPathComponent("symlink.sock").path
+        let testContent = "data to preserve"
+        try testContent.write(toFile: targetFile, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: symlinkPath, withDestinationPath: targetFile)
+
+        #expect {
+            _ = try Parser.publishSocket("\(symlinkPath):/var/run/app.sock")
+        } throws: { error in
+            guard let error = error as? ContainerizationError else {
+                return false
+            }
+            return error.description.contains("is not a socket; refusing to overwrite")
+        }
+
+        let symlinkAttrs = try FileManager.default.attributesOfItem(atPath: symlinkPath)
+        #expect(symlinkAttrs[.type] as? FileAttributeType == .typeSymbolicLink)
+        #expect(FileManager.default.fileExists(atPath: targetFile))
+        let remainingContent = try String(contentsOfFile: targetFile, encoding: .utf8)
+        #expect(remainingContent == testContent)
+    }
+
+    @Test
+    func testPublishSocketDanglingSymlinkIsNotRemoved() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-publish-socket-dangling-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let missingTarget = tempDir.appendingPathComponent("missing.txt").path
+        let symlinkPath = tempDir.appendingPathComponent("dangling.sock").path
+        try FileManager.default.createSymbolicLink(atPath: symlinkPath, withDestinationPath: missingTarget)
+
+        #expect {
+            _ = try Parser.publishSocket("\(symlinkPath):/var/run/app.sock")
+        } throws: { error in
+            guard let error = error as? ContainerizationError else {
+                return false
+            }
+            return error.description.contains("is not a socket; refusing to overwrite")
+        }
+
+        let symlinkAttrs = try FileManager.default.attributesOfItem(atPath: symlinkPath)
+        #expect(symlinkAttrs[.type] as? FileAttributeType == .typeSymbolicLink)
+        #expect(!FileManager.default.fileExists(atPath: missingTarget))
+    }
+
+    @Test
     func testRelativePaths() throws {
         // Test bind mount with relative path "."
         do {
@@ -487,9 +599,39 @@ struct ParserTest {
     }
 
     @Test
+    func testMountEmptyDirectiveRejection() throws {
+        #expect(throws: ContainerizationError.self) {
+            _ = try Parser.mount("type=tmpfs,destination=/x,=")
+        }
+        #expect(throws: ContainerizationError.self) {
+            _ = try Parser.mount("=,type=tmpfs,destination=/x")
+        }
+    }
+
+    @Test
     func testMountTmpfsSourceRejection() throws {
         #expect(throws: ContainerizationError.self) {
             _ = try Parser.mount("type=tmpfs,source=tmpfs,target=/tmpfsmount1")
+        }
+    }
+
+    @Test
+    func testMountBindSourceContainingEquals() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-bind-eq-\(UUID().uuidString)=v1")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let result = try Parser.mount("type=bind,src=\(tempDir.path),dst=/foo")
+
+        switch result {
+        case .filesystem(let fs):
+            #expect(fs.source == tempDir.path)
+            #expect(fs.destination == "/foo")
+            #expect(!fs.isVolume)
+        case .volume:
+            #expect(Bool(false), "Expected filesystem mount, got volume")
         }
     }
 
@@ -1656,6 +1798,25 @@ struct ParserTest {
         #expect(result["key99"] == "value99")
     }
 
+    @Test("labels preserve '=' characters in the value")
+    func testLabelsValueWithEquals() throws {
+        // Regression: a label whose value contained '=' (a common shape,
+        // e.g. router rules or nested key=value config) was rejected as an
+        // "invalid label format" because the entry was split on every '='.
+        let result = try Parser.labels([
+            "plain=value",
+            "config=key=value",
+            "expr=a=b=c",
+            "flag",
+            "emptyvalue=",
+        ])
+        #expect(result["plain"] == "value")
+        #expect(result["config"] == "key=value")
+        #expect(result["expr"] == "a=b=c")
+        #expect(result["flag"] == "")
+        #expect(result["emptyvalue"] == "")
+    }
+
     @Test("resolve with large input preserves all entries")
     func testParseKeyValuePairsLargeInput() {
         let pairs = (0..<100).map { "key\($0)=value\($0)" }
@@ -1696,6 +1857,54 @@ struct ParserTest {
     func testTmpfsMountsNonAbsoluteDestination() throws {
         #expect(throws: ContainerizationError.self) {
             _ = try Parser.tmpfsMounts(["relative/path:rw"])
+        }
+    }
+
+    @Test("mounts throw on a relative destination")
+    func testMountsRelativeDestination() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-mount-rel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        for mount in [
+            "type=bind,src=\(tempDir.path),dst=relative/path",
+            "type=volume,src=myvolume,dst=relative/path",
+            "type=tmpfs,dst=relative/path",
+        ] {
+            #expect {
+                _ = try Parser.mounts([mount])
+            } throws: { error in
+                guard let error = error as? ContainerizationError else {
+                    return false
+                }
+                return error.description.contains("relative/path is not an absolute path")
+            }
+        }
+    }
+
+    @Test("volumes throw on a relative destination")
+    func testVolumesRelativeDestination() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-volume-rel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        for volume in [
+            "\(tempDir.path):relative/path",
+            "myvolume:relative/path",
+            "relative/path",
+        ] {
+            #expect {
+                _ = try Parser.volumes([volume])
+            } throws: { error in
+                guard let error = error as? ContainerizationError else {
+                    return false
+                }
+                return error.description.contains("relative/path is not an absolute path")
+            }
         }
     }
 
