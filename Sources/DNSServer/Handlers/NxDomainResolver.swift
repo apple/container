@@ -14,7 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
-/// Handler that returns NXDOMAIN for all hostnames.
+/// Handler that returns NXDOMAIN for all hostnames and record types.
 public struct NxDomainResolver: DNSHandler {
     private let ttl: UInt32
 
@@ -23,24 +23,12 @@ public struct NxDomainResolver: DNSHandler {
     }
 
     public func answer(query: Message) async throws -> Message? {
-        let question = query.questions[0]
-        switch question.type {
-        case ResourceRecordType.host:
-            return Message(
-                id: query.id,
-                type: .response,
-                returnCode: .nonExistentDomain,
-                questions: query.questions,
-                answers: []
-            )
-        default:
-            return Message(
-                id: query.id,
-                type: .response,
-                returnCode: .notImplemented,
-                questions: query.questions,
-                answers: []
-            )
-        }
+        Message(
+            id: query.id,
+            type: .response,
+            returnCode: .nonExistentDomain,
+            questions: query.questions,
+            answers: []
+        )
     }
 }
