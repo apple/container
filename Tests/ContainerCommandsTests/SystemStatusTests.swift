@@ -106,6 +106,16 @@ struct SystemStatusTests {
     }
 
     @Test
+    func failureStatusIsUnregisteredWhenNotRegistered() {
+        #expect(Application.SystemStatus.failureStatus(isRegistered: false) == "unregistered")
+    }
+
+    @Test
+    func failureStatusIsNotRunningWhenRegistered() {
+        #expect(Application.SystemStatus.failureStatus(isRegistered: true) == "not running")
+    }
+
+    @Test
     func imageCountOmittedWhenUnavailable() {
         let resources = Application.ResourceCounts(containersTotal: 2, containersRunning: 0)
         let updated = Application.SystemStatus.withImageCount(resources, imageCount: nil)

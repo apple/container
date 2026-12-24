@@ -42,16 +42,12 @@ extension Application {
         public init() {}
 
         public func run() async throws {
-            let domain = try ServiceManager.getDomainString()
-            let isRegistered = (try? ServiceManager.isRegistered(fullServiceLabel: "\(domain)/\(prefix)apiserver")) ?? true
-            if !isRegistered {
-                try Output.render(payload: StatusPayload(status: "unregistered"), format: format) {
-                    "apiserver is not running and not registered with launchd"
-                }
-                Application.exit(withError: ExitCode(1))
-            }
-
-            // Now ping our friendly daemon. Fail after 10 seconds with no response.
+            // Ping our friendly daemon first. Fail after 10 seconds with no
+            // response. The launchd registration probe below only looks in
+            // the caller's launchd domain, so it must not gate this check:
+            // the apiserver may be registered in a different domain (for
+            // example `user/<uid>` while the caller is in `gui/<uid>`) and
+            // still answer the health check.
             do {
                 let health = try await ClientHealthCheck.ping(timeout: .seconds(10))
                 let status = await Self.gather(health: health)
@@ -59,11 +55,32 @@ extension Application {
                     Self.statusTable(status)
                 }
             } catch {
-                try Output.render(payload: StatusPayload(status: "not running"), format: format) {
-                    "apiserver is not running"
+                // The daemon did not answer. Use the registration probe to
+                // distinguish "not registered with launchd" from a
+                // registered service that is not running. If the probe
+                // itself fails, fall back to "not running".
+                let isRegistered: Bool
+                do {
+                    let domain = try ServiceManager.getDomainString()
+                    isRegistered = try ServiceManager.isRegistered(fullServiceLabel: "\(domain)/\(prefix)apiserver")
+                } catch {
+                    isRegistered = true
+                }
+                let status = Self.failureStatus(isRegistered: isRegistered)
+                try Output.render(payload: StatusPayload(status: status), format: format) {
+                    isRegistered
+                        ? "apiserver is not running"
+                        : "apiserver is not running and not registered with launchd"
                 }
                 Application.exit(withError: ExitCode(1))
             }
+        }
+
+        /// Status reported when the apiserver does not answer the health
+        /// check: "unregistered" when launchd has no registration for it in
+        /// the caller's domain, otherwise "not running".
+        static func failureStatus(isRegistered: Bool) -> String {
+            isRegistered ? "not running" : "unregistered"
         }
 
         /// Collects system-wide status from the CLI and the running daemon.
