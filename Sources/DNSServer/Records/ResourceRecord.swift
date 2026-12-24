@@ -32,6 +32,18 @@ public protocol ResourceRecord: Sendable {
 
     /// Serialize this record into the buffer.
     func appendBuffer(_ buffer: inout [UInt8], offset: Int) throws -> Int
+
+    /// Serialized wire size of this record in bytes.
+    func serializedSize() throws -> Int
+}
+
+public extension ResourceRecord {
+    func serializedSize() throws -> Int {
+        let normalized = name.hasSuffix(".") ? String(name.dropLast()) : name
+        let dnsName = try DNSName(labels: normalized.isEmpty ? [] : normalized.split(separator: ".", omittingEmptySubsequences: false).map(String.init))
+        let rdataSize = type == .host ? 4 : 16
+        return dnsName.size + 10 + rdataSize
+    }
 }
 
 /// A host record (A or AAAA) containing an IP address.
@@ -53,6 +65,12 @@ public struct HostRecord<T: IPAddressProtocol>: ResourceRecord {
         self.recordClass = recordClass
         self.ttl = ttl
         self.ip = ip
+    }
+
+    public func serializedSize() throws -> Int {
+        let normalized = name.hasSuffix(".") ? String(name.dropLast()) : name
+        let dnsName = try DNSName(labels: normalized.isEmpty ? [] : normalized.split(separator: ".", omittingEmptySubsequences: false).map(String.init))
+        return dnsName.size + 10 + T.size
     }
 
     public func appendBuffer(_ buffer: inout [UInt8], offset: Int) throws -> Int {
