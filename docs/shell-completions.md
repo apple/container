@@ -68,5 +68,6 @@ source ~/.bash_completions/container
 Copy the completion script to any path listed in the environment variable `$fish_completion_path`.
 
 ```bash
+mkdir -p ~/.config/fish/completions
 container --generate-completion-script fish > ~/.config/fish/completions/container.fish
 ```
