@@ -232,4 +232,67 @@ struct NetworkMatchSelectorTests {
 
         #expect(selected == nil)
     }
+
+    // MARK: - Checking sources for names below a name
+
+    private func source(
+        _ name: String,
+        asked: Asked,
+        hasNames result: @escaping @Sendable () throws -> Bool
+    ) -> (name: String, hasNames: @Sendable () async throws -> Bool) {
+        (
+            name: name,
+            hasNames: {
+                asked.names.append(name)
+                return try result()
+            }
+        )
+    }
+
+    @Test func testHasNamesStopsAtTheFirstSourceThatHasOne() async {
+        let asked = Asked()
+
+        let found = await NetworkMatchSelector.hasNames(
+            in: [
+                source("a", asked: asked, hasNames: { false }),
+                source("b", asked: asked, hasNames: { true }),
+                source("c", asked: asked, hasNames: { true }),
+            ],
+            onFailure: { _, _ in }
+        )
+
+        #expect(found)
+        #expect(asked.names == ["a", "b"])
+    }
+
+    @Test func testHasNamesSkipsASourceThatFailsAndReportsIt() async {
+        let asked = Asked()
+        let failures = Asked()
+
+        let found = await NetworkMatchSelector.hasNames(
+            in: [
+                source("broken", asked: asked, hasNames: { throw SourceError() }),
+                source("good", asked: asked, hasNames: { true }),
+            ],
+            onFailure: { name, _ in failures.names.append(name) }
+        )
+
+        #expect(found)
+        #expect(failures.names == ["broken"])
+    }
+
+    @Test func testHasNamesIsFalseWhenEverySourceFailsOrHasNone() async {
+        let asked = Asked()
+
+        let found = await NetworkMatchSelector.hasNames(
+            in: [
+                source("broken", asked: asked, hasNames: { throw SourceError() }),
+                source("empty", asked: asked, hasNames: { false }),
+            ],
+            onFailure: { _, _ in }
+        )
+
+        #expect(!found)
+        #expect(asked.names == ["broken", "empty"])
+    }
 }

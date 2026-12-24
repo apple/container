@@ -72,6 +72,14 @@ public actor NetworkHarness: Sendable {
         reply.setMatchKind(match.kind)
         return reply
     }
+
+    @Sendable
+    public func hasNamesBelow(_ message: XPCMessage) async throws -> XPCMessage {
+        let name = try message.name()
+        let reply = message.reply()
+        reply.set(key: NetworkKeys.hasNamesBelow.rawValue, value: try await service.hasNames(below: name))
+        return reply
+    }
 }
 
 extension XPCMessage {

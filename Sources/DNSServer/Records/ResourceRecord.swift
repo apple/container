@@ -30,6 +30,9 @@ public protocol ResourceRecord: Sendable {
     /// Time to live in seconds.
     var ttl: UInt32 { get }
 
+    /// The size of the record data in bytes.
+    var rdataSize: Int { get }
+
     /// Serialize this record into the buffer.
     func appendBuffer(_ buffer: inout [UInt8], offset: Int) throws -> Int
 }
@@ -54,6 +57,8 @@ public struct HostRecord<T: IPAddressProtocol>: ResourceRecord {
         self.ttl = ttl
         self.ip = ip
     }
+
+    public var rdataSize: Int { T.size }
 
     public func appendBuffer(_ buffer: inout [UInt8], offset: Int) throws -> Int {
         let startOffset = offset
@@ -99,5 +104,92 @@ public struct HostRecord<T: IPAddressProtocol>: ResourceRecord {
             throw DNSBindError.unexpectedOffset(type: "HostRecord", expected: expectedOffset, actual: newOffset)
         }
         return newOffset
+    }
+}
+
+/// A start of authority (SOA) record for a zone.
+///
+/// A negative answer carries this record so that a resolver knows how long it may cache the
+/// answer (RFC 2308).
+public struct SOARecord: ResourceRecord {
+    // Only a secondary server reads the serial and the timers below, to decide when to copy the
+    // zone. This zone has no secondary server, so they are fixed, commonly used values.
+    private static let serial: UInt32 = 1
+    private static let refresh: UInt32 = 7200
+    private static let retry: UInt32 = 1800
+    private static let expire: UInt32 = 86400
+
+    public let name: String
+    public let type: ResourceRecordType
+    public let recordClass: ResourceRecordClass
+    public let ttl: UInt32
+
+    private let zone: DNSName
+    private let mailbox: DNSName
+
+    /// Creates the record for a zone.
+    ///
+    /// - Parameter zone: The name of the zone, which is also given as its primary name server.
+    /// - Parameter ttl: The TTL of the record, and the value of its minimum field. A resolver
+    ///   caches a negative answer for the lower of the two.
+    /// - Throws: `DNSBindError.invalidName` if the mailbox name of the zone is too long.
+    public init(zone: DNSName, ttl: UInt32) throws {
+        self.name = zone.description
+        self.type = .startOfAuthority
+        self.recordClass = .internet
+        self.ttl = ttl
+        self.zone = zone
+        self.mailbox = try DNSName(labels: ["hostmaster"] + zone.labels)
+    }
+
+    public var rdataSize: Int { zone.size + mailbox.size + 20 }
+
+    public func appendBuffer(_ buffer: inout [UInt8], offset: Int) throws -> Int {
+        let startOffset = offset
+
+        // Write name
+        var offset = try zone.appendBuffer(&buffer, offset: offset)
+
+        // Write type (big-endian)
+        guard let newOffset = buffer.copyIn(as: UInt16.self, value: type.rawValue.bigEndian, offset: offset) else {
+            throw DNSBindError.marshalFailure(type: "SOARecord", field: "type")
+        }
+        offset = newOffset
+
+        // Write class (big-endian)
+        guard let newOffset = buffer.copyIn(as: UInt16.self, value: recordClass.rawValue.bigEndian, offset: offset) else {
+            throw DNSBindError.marshalFailure(type: "SOARecord", field: "class")
+        }
+        offset = newOffset
+
+        // Write TTL (big-endian)
+        guard let newOffset = buffer.copyIn(as: UInt32.self, value: ttl.bigEndian, offset: offset) else {
+            throw DNSBindError.marshalFailure(type: "SOARecord", field: "ttl")
+        }
+        offset = newOffset
+
+        // Write rdlength (big-endian)
+        guard let newOffset = buffer.copyIn(as: UInt16.self, value: UInt16(rdataSize).bigEndian, offset: offset) else {
+            throw DNSBindError.marshalFailure(type: "SOARecord", field: "rdlength")
+        }
+        offset = newOffset
+
+        // Write the primary name server and the mailbox
+        offset = try zone.appendBuffer(&buffer, offset: offset)
+        offset = try mailbox.appendBuffer(&buffer, offset: offset)
+
+        // Write serial, refresh, retry, expire and minimum (big-endian)
+        for value in [Self.serial, Self.refresh, Self.retry, Self.expire, ttl] {
+            guard let newOffset = buffer.copyIn(as: UInt32.self, value: value.bigEndian, offset: offset) else {
+                throw DNSBindError.marshalFailure(type: "SOARecord", field: "rdata")
+            }
+            offset = newOffset
+        }
+
+        let expectedOffset = startOffset + zone.size + 10 + rdataSize
+        guard offset == expectedOffset else {
+            throw DNSBindError.unexpectedOffset(type: "SOARecord", expected: expectedOffset, actual: offset)
+        }
+        return offset
     }
 }

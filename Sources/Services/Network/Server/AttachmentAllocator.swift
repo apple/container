@@ -164,4 +164,15 @@ actor AttachmentAllocator {
         }
         return nil
     }
+
+    /// Returns whether a hostname or an exact alias exists below the name.
+    ///
+    /// Subtree aliases need no check, because the base of a subtree is the hostname or an exact
+    /// alias of the same attachment.
+    func hasNames(below name: String) -> Bool {
+        // The registered names are canonical, so a name below ends with a dot and the name.
+        // They have no trailing dot, so nothing is found below the root.
+        let suffix = "." + AttachmentOptions.canonicalHostname(name)
+        return hostnames.keys.contains { $0.hasSuffix(suffix) } || exactAliases.keys.contains { $0.hasSuffix(suffix) }
+    }
 }

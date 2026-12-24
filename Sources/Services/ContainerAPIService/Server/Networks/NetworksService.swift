@@ -397,6 +397,31 @@ public actor NetworksService {
         return match?.attachment
     }
 
+    /// Returns whether a hostname or an alias exists below the name on any network.
+    ///
+    /// The network helpers are called as in `lookup(hostname:)`, so a network that cannot answer
+    /// is skipped. `lookup(hostname:)` has already warned about a helper that is not available.
+    /// What is left is a helper that does not have this call, which fails for every name, so it
+    /// is logged for debugging only.
+    ///
+    /// - Parameter name: A canonical DNS hostname with a trailing dot (e.g. `"example.com."`).
+    public func hasNames(below name: String) async -> Bool {
+        let sources = self.serviceStates.map { id, entry in
+            let client = entry.client
+            return (name: id, hasNames: { @Sendable in try await client.hasNames(below: name) })
+        }
+        let log = self.log
+        return await NetworkMatchSelector.hasNames(in: sources) { network, error in
+            log.debug(
+                "network check for names below a name failed",
+                metadata: [
+                    "network": "\(network)",
+                    "name": "\(name)",
+                    "error": "\(error)",
+                ])
+        }
+    }
+
     public func plugin(for id: String) throws -> String {
         guard let serviceState = serviceStates[id] else {
             throw ContainerizationError(.notFound, message: "no network for id \(id)")

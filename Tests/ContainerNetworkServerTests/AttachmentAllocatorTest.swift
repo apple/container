@@ -360,4 +360,30 @@ struct AttachmentAllocatorTest {
         #expect(try await allocator.match(name: "two-alias.test.") == nil)
         #expect(try await allocator.match(name: "one-alias.test.")?.index == first)
     }
+
+    @Test func testHasNamesBelowFindsHostnamesAndAliases() async throws {
+        let allocator = try AttachmentAllocator(lower: 100, size: 10)
+
+        // The hostname and the alias are in different domains, so each is found on its own.
+        try await allocator.allocate(hostname: "web.test.", aliases: rules("api.svc.example"))
+
+        #expect(await allocator.hasNames(below: "test."))
+        #expect(await allocator.hasNames(below: "svc.example."))
+        #expect(await allocator.hasNames(below: "example."))
+        #expect(await allocator.hasNames(below: "TEST"))
+        // A name is not below itself, and matching is by label.
+        #expect(await !allocator.hasNames(below: "web.test."))
+        #expect(await !allocator.hasNames(below: "est."))
+        #expect(await !allocator.hasNames(below: "other.test."))
+    }
+
+    @Test func testHasNamesBelowStopsWhenTheHostIsDeallocated() async throws {
+        let allocator = try AttachmentAllocator(lower: 100, size: 10)
+        try await allocator.allocate(hostname: "web.test.", aliases: rules("api.svc.test"))
+
+        try await allocator.deallocate(hostname: "web.test.")
+
+        #expect(await !allocator.hasNames(below: "test."))
+        #expect(await !allocator.hasNames(below: "svc.test."))
+    }
 }

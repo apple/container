@@ -406,6 +406,47 @@ struct RecordsTests {
         }
     }
 
+    // MARK: - SOARecord Tests
+
+    @Suite("SOARecord")
+    struct SOARecordTests {
+        @Test("Serialize SOA record")
+        func serializeSOARecord() throws {
+            let record = try SOARecord(zone: DNSName("test."), ttl: 5)
+            var buffer = [UInt8](repeating: 0, count: 64)
+
+            let endOffset = try record.appendBuffer(&buffer, offset: 0)
+
+            // rdata: mname([4]test[0]=6) + rname([10]hostmaster[4]test[0]=17) + five 32-bit fields(20) = 43
+            // name([4]test[0]=6) + type(2) + class(2) + ttl(4) + rdlen(2) + rdata(43) = 59
+            #expect(endOffset == 59)
+            #expect(record.name == "test.")
+            #expect(Array(buffer[6..<8]) == [0, 6])
+            #expect(Array(buffer[14..<16]) == [0, 43])
+
+            // The zone is its own primary name server, and its mailbox is hostmaster.
+            #expect(Array(buffer[16..<22]) == [4] + Array("test".utf8) + [0])
+            #expect(Array(buffer[22..<39]) == [10] + Array("hostmaster".utf8) + [4] + Array("test".utf8) + [0])
+
+            // A resolver caches a negative answer for the lower of the TTL and the minimum, which is the last field.
+            #expect(Array(buffer[10..<14]) == [0, 0, 0, 5])
+            #expect(Array(buffer[55..<59]) == [0, 0, 0, 5])
+        }
+
+        @Test("Serialize SOA record of the root zone")
+        func serializeRootSOARecord() throws {
+            let record = try SOARecord(zone: DNSName(), ttl: 5)
+            var buffer = [UInt8](repeating: 0, count: 64)
+
+            let endOffset = try record.appendBuffer(&buffer, offset: 0)
+
+            // rdata: mname([0]=1) + rname([10]hostmaster[0]=12) + five 32-bit fields(20) = 33
+            // name([0]=1) + type(2) + class(2) + ttl(4) + rdlen(2) + rdata(33) = 44
+            #expect(endOffset == 44)
+            #expect(record.name == ".")
+        }
+    }
+
     // MARK: - Message Tests
 
     @Suite("Message")
@@ -495,6 +536,28 @@ struct RecordsTests {
 
             #expect(parsed.returnCode == .nonExistentDomain)
             #expect(parsed.answers.count == 0)
+        }
+
+        @Test("Serialize negative response with an authority record")
+        func serializeAuthority() throws {
+            let msg = Message(
+                id: 0x1234,
+                type: .response,
+                authoritativeAnswer: true,
+                returnCode: .nonExistentDomain,
+                questions: [Question(name: "unknown.test.", type: .host)],
+                authorities: [try SOARecord(zone: DNSName("test."), ttl: 5)]
+            )
+
+            let data = try msg.serialize()
+            let parsed = try Message(deserialize: data)
+
+            #expect(parsed.authoritativeAnswer)
+            #expect(parsed.returnCode == .nonExistentDomain)
+            // NSCOUNT
+            #expect(Array(data[8..<10]) == [0, 1])
+            // header(12) + question([7]unknown[4]test[0]=14, type(2), class(2)) + SOA record(59) = 89
+            #expect(data.count == 89)
         }
 
         @Test("Serialize NODATA response (empty answers with noError)")

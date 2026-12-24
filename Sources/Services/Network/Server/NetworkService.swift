@@ -41,4 +41,10 @@ public protocol NetworkService: Sendable {
     /// Returns the attachment that the name resolves to and how the name matched, or nil if the name
     /// does not resolve on this network.
     func lookup(name: String) async throws -> NetworkMatch?
+
+    /// Returns whether a hostname or an alias exists below the name on the network.
+    ///
+    /// A DNS server needs this to tell a name that has no address, but has names below it, from a
+    /// name that does not exist.
+    func hasNames(below name: String) async throws -> Bool
 }

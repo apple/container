@@ -112,6 +112,17 @@ extension NetworkClient {
         )
     }
 
+    /// Returns whether a hostname or an alias exists below the name on the network.
+    public func hasNames(below name: String) async throws -> Bool {
+        let request = XPCMessage(route: NetworkRoutes.hasNamesBelow.rawValue)
+        request.set(key: NetworkKeys.name.rawValue, value: name)
+
+        let client = createClient()
+
+        let response = try await client.send(request)
+        return response.bool(key: NetworkKeys.hasNamesBelow.rawValue)
+    }
+
     private func createClient() -> XPCClient {
         XPCClient(service: machServiceLabel)
     }

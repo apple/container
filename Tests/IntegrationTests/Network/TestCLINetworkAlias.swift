@@ -27,14 +27,22 @@ struct TestCLINetworkAlias {
     private struct DigResult {
         let status: String
         let answers: [String]
+        /// The header flags, such as `qr` and `aa`.
+        var flags: [String] = []
+        /// The TTL of each record in the answer section.
+        var ttls: [String] = []
+        /// The owner name, TTL, class, type and last field of each record in the authority
+        /// section. The last field of an SOA record is its minimum.
+        var authorities: [String] = []
     }
 
-    /// Asks the container DNS server for a record, and returns the response code and the answer data.
+    /// Asks the container DNS server for a record, and returns the response code, the header flags,
+    /// the answer data and the authority records.
     private func dig(_ name: String, type: String = "A") throws -> DigResult {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/dig")
         process.arguments = [
-            "@127.0.0.1", "-p", "\(Self.dnsPort)", "+time=5", "+tries=1", "+noall", "+answer", "+comments", name, type,
+            "@127.0.0.1", "-p", "\(Self.dnsPort)", "+time=5", "+tries=1", "+noall", "+answer", "+authority", "+comments", name, type,
         ]
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -49,11 +57,30 @@ struct TestCLINetworkAlias {
                 guard let range = line.range(of: "status: ") else { return nil }
                 return line[range.upperBound...].prefix { $0.isLetter }.description
             }.first ?? ""
-        let answers = lines.compactMap { line -> String? in
-            guard !line.isEmpty, !line.hasPrefix(";") else { return nil }
-            return line.split(whereSeparator: \.isWhitespace).last.map(String.init)
+        let flags =
+            lines.compactMap { line -> [String]? in
+                guard let range = line.range(of: "flags: ") else { return nil }
+                return line[range.upperBound...].prefix { $0 != ";" }.split(separator: " ").map(String.init)
+            }.first ?? []
+        // Records follow the comment that names their section.
+        var section = ""
+        var answers = [String]()
+        var ttls = [String]()
+        var authorities = [String]()
+        for line in lines where !line.isEmpty {
+            if line.hasSuffix("SECTION:") {
+                section = line
+            } else if !line.hasPrefix(";") {
+                let fields = line.split(whereSeparator: \.isWhitespace).map(String.init)
+                if section.contains("AUTHORITY") {
+                    authorities.append((fields.prefix(4) + fields.suffix(1)).joined(separator: " "))
+                } else if fields.count > 1, let data = fields.last {
+                    answers.append(data)
+                    ttls.append(fields[1])
+                }
+            }
         }
-        return DigResult(status: status, answers: answers)
+        return DigResult(status: status, answers: answers, flags: flags, ttls: ttls, authorities: authorities)
     }
 
     /// Waits until the container DNS server answers a query with the expected address records.
@@ -75,11 +102,13 @@ struct TestCLINetworkAlias {
         #expect(last.answers == expected, "answers for \(name) \(type)", sourceLocation: sourceLocation)
     }
 
-    /// Waits until the container DNS server answers a query with the expected response code.
+    /// Waits until the container DNS server answers a query with the expected response code, and
+    /// returns that answer.
+    @discardableResult
     private func expectStatus(
         _ f: ContainerFixture, _ name: String, _ expected: String, type: String = "A",
         sourceLocation: SourceLocation = #_sourceLocation
-    ) async throws {
+    ) async throws -> DigResult {
         var last = DigResult(status: "", answers: [])
         do {
             try await f.retry(attempts: 10) {
@@ -88,6 +117,7 @@ struct TestCLINetworkAlias {
             }
         } catch {}
         #expect(last.status == expected, "status for \(name) \(type)", sourceLocation: sourceLocation)
+        return last
     }
 
     private func startContainer(_ f: ContainerFixture, name: String, aliases: [String]) async throws -> String {
@@ -136,6 +166,70 @@ struct TestCLINetworkAlias {
 
             try await expectStatus(f, base, "NXDOMAIN")
             try await expectStatus(f, "web.\(base)", "NXDOMAIN")
+        }
+    }
+
+    @Test func testNamesAboveAnAliasAreNotNXDOMAIN() async throws {
+        try await ContainerFixture.with { f in
+            let c = "\(f.testID)-c"
+            let base = "\(f.testID).alias.test"
+            _ = try await startContainer(f, name: c, aliases: ["web.\(base)"])
+
+            // A name with an alias below it exists, so it is NODATA for every record type.
+            for type in ["A", "AAAA", "TXT", "SOA", "MX"] {
+                let nodata = try await expectStatus(f, base, "NOERROR", type: type)
+                #expect(nodata.answers.isEmpty, "answers for \(type)")
+            }
+            try await expectStatus(f, "other.\(base)", "NXDOMAIN")
+
+            // So is the alias, for a record type that it does not have.
+            let other = try await expectStatus(f, "web.\(base)", "NOERROR", type: "TXT")
+            #expect(other.answers.isEmpty)
+
+            // With the container stopped, nothing is left below the name.
+            try f.doStop(c)
+            try await expectStatus(f, base, "NXDOMAIN")
+        }
+    }
+
+    @Test func testOnlyAnswersForTheDefaultDomainAreAuthoritative() async throws {
+        try await ContainerFixture.with { f in
+            // A top-level domain made from the test ID is not the default domain.
+            let outside = "alias.t\(f.testID)"
+            let domain = try f.getSystemConfig().dns.domain
+            let inside = domain.map { "\(f.testID).alias.\($0)" }
+            let c = "\(f.testID)-c"
+            let ip = try await startContainer(f, name: c, aliases: [outside, inside].compactMap { $0 }.map { "web.\($0)" })
+
+            // A name outside the default domain is answered without the `aa` flag or an SOA record.
+            let other = try await expectStatus(f, "web.\(outside)", "NOERROR")
+            #expect(other.answers == [ip])
+            for answer in [other, try await expectStatus(f, outside, "NOERROR"), try await expectStatus(f, "other.\(outside)", "NXDOMAIN")] {
+                #expect(!answer.flags.contains("aa"))
+                #expect(answer.authorities.isEmpty)
+            }
+
+            // With no default domain there is no zone to ask. AuthoritativeResolverTest covers
+            // the answers below without one.
+            guard let domain, let base = inside else {
+                return
+            }
+            let positive = try await expectStatus(f, "web.\(base)", "NOERROR")
+            #expect(positive.answers == [ip])
+            #expect(positive.flags.contains("aa"))
+            let ttl = try #require(positive.ttls.first)
+
+            // The domain itself always exists. A negative answer is authoritative too, and has the
+            // SOA record of the domain. The TTL and the minimum of that record are the TTL of an
+            // address, so a resolver caches a negative answer for no longer.
+            let apex = try await expectStatus(f, domain, "NOERROR", type: "SOA")
+            let nodata = try await expectStatus(f, base, "NOERROR")
+            let nxdomain = try await expectStatus(f, "other.\(base)", "NXDOMAIN")
+            for negative in [apex, nodata, nxdomain] {
+                #expect(negative.answers.isEmpty)
+                #expect(negative.flags.contains("aa"))
+                #expect(negative.authorities == ["\(domain). \(ttl) IN SOA \(ttl)"])
+            }
         }
     }
 

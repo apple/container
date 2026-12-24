@@ -21,4 +21,6 @@ public enum NetworkRoutes: String {
     case allocate = "com.apple.container.network/allocate"
     /// Retrieves the allocation for a hostname.
     case lookup = "com.apple.container.network/lookup"
+    /// Reports whether a hostname or an alias exists below a name.
+    case hasNamesBelow = "com.apple.container.network/hasNamesBelow"
 }
