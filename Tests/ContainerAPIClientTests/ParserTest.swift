@@ -1634,6 +1634,16 @@ struct ParserTest {
         #expect(throws: ContainerizationError.self) { try Parser.memoryInBytes("9999999999999999999999p") }
     }
 
+    @Test func memoryStringConversionsRejectOutOfRange() {
+        let huge = "9999999999999999999999p"
+        let infinite = String(repeating: "9", count: 310)
+        #expect(throws: ContainerizationError.self) { try Parser.memoryStringAsMiB(huge) }
+        #expect(throws: ContainerizationError.self) { try Parser.memoryStringAsMiB(infinite) }
+        #expect(throws: ContainerizationError.self) { try Parser.memoryStringAsBytes(huge) }
+        #expect(throws: ContainerizationError.self) { try Parser.memoryStringAsBytes(infinite) }
+        #expect(throws: ContainerizationError.self) { try Parser.mount("type=tmpfs,dst=/tmp,size=\(huge)") }
+    }
+
     // MARK: - Parser.resources
 
     @Test func testResourcesCustomDefaults() throws {

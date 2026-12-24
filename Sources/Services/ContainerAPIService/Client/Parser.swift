@@ -57,14 +57,24 @@ public enum VolumeOrFilesystem {
 public struct Parser {
     public static func memoryStringAsMiB(_ memory: String) throws -> Int64 {
         let ram = try Measurement.parse(parsing: memory)
-        let mb = ram.converted(to: .mebibytes)
-        return Int64(mb.value)
+        let mb = ram.converted(to: .mebibytes).value
+        // `Int64(_: Double)` traps outside its range. `Double(Int64.max)` rounds up to 2^63,
+        // so the strict comparison keeps the conversion in range. NaN fails the first comparison.
+        guard mb >= 0, mb < Double(Int64.max) else {
+            throw ContainerizationError(.invalidArgument, message: "memory '\(memory)' is out of range")
+        }
+        return Int64(mb)
     }
 
     public static func memoryStringAsBytes(_ memory: String) throws -> UInt64 {
         let ram = try Measurement.parse(parsing: memory)
-        let mb = ram.converted(to: .bytes)
-        return UInt64(mb.value)
+        let bytes = ram.converted(to: .bytes).value
+        // `UInt64(_: Double)` traps outside its range. `Double(UInt64.max)` rounds up to 2^64,
+        // so the strict comparison keeps the conversion in range. NaN fails the first comparison.
+        guard bytes >= 0, bytes < Double(UInt64.max) else {
+            throw ContainerizationError(.invalidArgument, message: "memory '\(memory)' is out of range")
+        }
+        return UInt64(bytes)
     }
 
     public static func user(
