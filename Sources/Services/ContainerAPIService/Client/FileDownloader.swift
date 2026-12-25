@@ -70,7 +70,13 @@ public struct FileDownloader {
         if let host = url.host {
             let proxyURL = ProxyUtils.proxyFromEnvironment(scheme: url.scheme, host: host)
             if let proxyURL, let proxyHost = proxyURL.host {
-                httpConfiguration.proxy = HTTPClient.Configuration.Proxy.server(host: proxyHost, port: proxyURL.port ?? 8080)
+                let authorization: HTTPClient.Authorization?
+                if let username = proxyURL.user(percentEncoded: false), let password = proxyURL.password(percentEncoded: false) {
+                    authorization = .basic(username: username, password: password)
+                } else {
+                    authorization = nil
+                }
+                httpConfiguration.proxy = .server(host: proxyHost, port: proxyURL.port ?? 8080, authorization: authorization)
             }
         }
 
