@@ -43,7 +43,7 @@ public struct PacketFilter: Sendable {
     }
 
     public func createRedirectRule(from: IPAddress, to: IPAddress, domain: DNSName) throws {
-        guard type(of: from) == type(of: to) else {
+        guard Self.hasMatchingAddressFamily(from, to) else {
             throw ContainerizationError(.invalidArgument, message: "protocol does not match: \(from) vs. \(to)")
         }
 
@@ -65,7 +65,7 @@ public struct PacketFilter: Sendable {
         try updateConfig(removing: false)
 
         var lines = content.components(separatedBy: .newlines)
-        if !content.contains(redirectRule) {
+        if !lines.contains(redirectRule) {
             lines.insert(redirectRule, at: lines.endIndex - 1)
         }
 
@@ -73,7 +73,7 @@ public struct PacketFilter: Sendable {
     }
 
     public func removeRedirectRule(from: IPAddress, to: IPAddress, domain: DNSName) throws {
-        guard type(of: from) == type(of: to) else {
+        guard Self.hasMatchingAddressFamily(from, to) else {
             throw ContainerizationError(.invalidArgument, message: "protocol does not match: \(from) vs. \(to)")
         }
 
@@ -174,6 +174,15 @@ public struct PacketFilter: Sendable {
         }
         guard reloadStatus == 0 else {
             throw ContainerizationError(.invalidState, message: "pfctl -a \"\(anchor)\" -f \"\(path)\" failed with status \(reloadStatus)")
+        }
+    }
+
+    private static func hasMatchingAddressFamily(_ lhs: IPAddress, _ rhs: IPAddress) -> Bool {
+        switch (lhs, rhs) {
+        case (.v4, .v4), (.v6, .v6):
+            return true
+        case (.v4, .v6), (.v6, .v4):
+            return false
         }
     }
 
