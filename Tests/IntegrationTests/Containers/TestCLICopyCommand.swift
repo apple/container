@@ -234,6 +234,39 @@ struct TestCLICopyCommand {
         }
     }
 
+    @Test func testCopyOutFileToExistingFileTrailingSlashFailsAndPreservesFile() async throws {
+        try await ContainerFixture.with { f in
+            let image = WarmupImage.alpine320.rawValue
+            try await f.withContainer(image: image) { name in
+                try f.doExec(name, cmd: ["sh", "-c", "echo -n 'container content' > /tmp/source.txt"])
+                let dest = f.testDir.appending("existing.txt")
+                let original = Data("original local bytes".utf8)
+                try original.write(to: URL(fileURLWithPath: dest.string))
+                let result = try f.run(["copy", "\(name):/tmp/source.txt", dest.string + "/"])
+                #expect(result.status != 0, "expected file-to-existing-file/ to fail")
+                #expect(FileManager.default.contents(atPath: dest.string) == original, "existing destination file must be left untouched")
+            }
+        }
+    }
+
+    @Test func testCopyOutFileToDanglingSymlinkTrailingSlashFailsAndPreservesLink() async throws {
+        try await ContainerFixture.with { f in
+            let image = WarmupImage.alpine320.rawValue
+            try await f.withContainer(image: image) { name in
+                try f.doExec(name, cmd: ["sh", "-c", "echo -n 'container content' > /tmp/source.txt"])
+                let target = f.testDir.appending("missing.txt")
+                let link = f.testDir.appending("link")
+                try FileManager.default.createSymbolicLink(atPath: link.string, withDestinationPath: target.string)
+                let result = try f.run(["copy", "\(name):/tmp/source.txt", link.string + "/"])
+                #expect(result.status != 0, "expected file-to-dangling-symlink/ to fail")
+                #expect(
+                    (try? FileManager.default.destinationOfSymbolicLink(atPath: link.string)) == target.string,
+                    "dangling symlink must be left untouched")
+                #expect(!FileManager.default.fileExists(atPath: target.string), "symlink target must not be created")
+            }
+        }
+    }
+
     @Test func testCopyOutDirectoryToNonExistingTrailingSlash() async throws {
         try await ContainerFixture.with { f in
             let image = WarmupImage.alpine320.rawValue
