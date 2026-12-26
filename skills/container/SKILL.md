@@ -38,9 +38,8 @@ trust that message when `container system status` also reports the service down.
 | `docker compose` | no equivalent — see `references/docker-migration.md` |
 
 `run`, `build`, `exec`, `logs`, `cp`, `inspect`, `stats`, `start`, `stop`, `kill`, `export`,
-`prune`, `volume *` (except `volume prune`, which also deletes named volumes), and `network *`
-match Docker, as do the common `run` flags: `-d`, `--rm`, `-i`, `-t`, `-e`, `-p`, `-v`, `-w`,
-`--name`, `--network`, `--entrypoint`.
+`prune`, `volume *`, and `network *` match Docker, as do the common `run` flags: `-d`, `--rm`,
+`-i`, `-t`, `-e`, `-p`, `-v`, `-w`, `--name`, `--network`, `--entrypoint`.
 
 `restart`, `commit`, `attach`, `top`, `rename`, `pause`, `port`, and `--restart` have no
 equivalent. Check `references/docker-migration.md` before assuming anything else exists.

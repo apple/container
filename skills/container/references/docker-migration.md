@@ -70,7 +70,7 @@ Two differences worth knowing:
 |---|---|
 | `docker login` / `logout` | `container registry login` / `logout` |
 | — | `container registry list` — shows current logins |
-| `docker volume create` / `ls` / `rm` / `inspect` / `prune` | `container volume create` / `list` / `delete` / `inspect` / `prune` (also deletes named volumes; see below) |
+| `docker volume create` / `ls` / `rm` / `inspect` / `prune` | `container volume create` / `list` / `delete` / `inspect` / `prune` |
 | `docker network create` / `ls` / `rm` / `inspect` / `prune` | `container network create` / `list` / `delete` / `inspect` / `prune` |
 | `docker network connect` / `disconnect` | — set `--network` when you run the container |
 
@@ -92,9 +92,10 @@ container image prune
 container network prune
 ```
 
-`docker system prune --volumes` and `docker volume prune` remove only anonymous volumes.
-`container volume prune` deletes every volume no container references, named volumes included,
-like `docker volume prune --all`. Run it only when the user asks; see `references/storage.md`.
+For `docker system prune --volumes`, also run `container volume prune`. Like
+`docker volume prune`, it deletes only anonymous volumes no container references, and `--all`
+adds named ones. Through 1.8.0 it has no `--all` and always deletes named volumes too. Run it
+only when the user asks; see `references/storage.md`.
 
 ## Replacing a compose file
 

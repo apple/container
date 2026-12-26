@@ -37,8 +37,10 @@ container system df
 Do not run these without the user's go-ahead. They act on everything, including volumes and
 images the user or another session still needs, and a deleted volume cannot be recovered:
 
-- `container volume prune` deletes every volume that no container references, named volumes
-  included. A volume used only by `--rm` runs has no container between runs, so it goes too.
+- `container volume prune --all` deletes every volume that no container references, named
+  volumes included. A volume used only by `--rm` runs has no container between runs, so it goes
+  too. Without `--all`, only anonymous volumes go. Through 1.8.0 there is no `--all`, and
+  `container volume prune` always deletes named volumes too.
 - `container volume delete --all`, `container image delete --all`, `container image prune -a`.
 - `container builder delete` throws away the builder's whole layer cache
   ([apple/container#932](https://github.com/apple/container/issues/932)).
@@ -47,8 +49,8 @@ images the user or another session still needs, and a deleted volume cannot be r
 
 `container system df` shows totals per type only, and `container volume list` has no size
 column ([apple/container#2449](https://github.com/apple/container/issues/2449)). The volume
-RECLAIMABLE figure in `container system df` counts every volume `container volume prune` would
-delete, including named volumes someone still needs.
+RECLAIMABLE figure in `container system df` counts every volume `container volume prune --all`
+would delete, including named volumes someone still needs.
 
 FULL SIZE in `container image list --verbose` is the size of the image's compressed layers. It
 leaves out the unpacked snapshot, which `container system df` includes.
