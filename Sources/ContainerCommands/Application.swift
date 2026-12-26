@@ -195,6 +195,10 @@ extension Application {
     }
 
     func isTranslated() throws -> Bool {
+        #if arch(arm64)
+        // Rosetta only translates x86_64 code. Skip the sysctl, which a sandbox can deny.
+        return false
+        #else
         do {
             return try Sysctl.byName("sysctl.proc_translated") == 1
         } catch let posixErr as POSIXError {
@@ -203,5 +207,6 @@ extension Application {
             }
             throw posixErr
         }
+        #endif
     }
 }
