@@ -71,6 +71,32 @@ struct OCIImageArchiveTests {
         indexes.flatMap { $0.manifests.compactMap { $0.annotations?[AnnotationKeys.containerizationImageName] } }
     }
 
+    private struct SplitCase {
+        let command: [String]
+        let sourceEntrypoint: [String]?
+        let entrypoint: [String]?
+        let cmd: [String]?
+    }
+
+    @Test(arguments: [
+        // The source image has no entrypoint.
+        SplitCase(command: ["sleep", "300"], sourceEntrypoint: nil, entrypoint: nil, cmd: ["sleep", "300"]),
+        SplitCase(command: ["/bin/sh"], sourceEntrypoint: [], entrypoint: nil, cmd: ["/bin/sh"]),
+        SplitCase(command: ["/bin/sh"], sourceEntrypoint: [""], entrypoint: nil, cmd: ["/bin/sh"]),
+        // The container uses the source image's entrypoint.
+        SplitCase(command: ["/entry.sh", "curl"], sourceEntrypoint: ["/entry.sh"], entrypoint: ["/entry.sh"], cmd: ["curl"]),
+        SplitCase(command: ["python", "app.py", "-v"], sourceEntrypoint: ["python", "app.py"], entrypoint: ["python", "app.py"], cmd: ["-v"]),
+        SplitCase(command: ["/entry.sh"], sourceEntrypoint: ["/entry.sh"], entrypoint: ["/entry.sh"], cmd: nil),
+        // The container overrides the source image's entrypoint.
+        SplitCase(command: ["sleep", "300"], sourceEntrypoint: ["/entry.sh"], entrypoint: ["sleep"], cmd: ["300"]),
+        SplitCase(command: ["python"], sourceEntrypoint: ["python", "app.py"], entrypoint: ["python"], cmd: nil),
+    ])
+    private func splitsCommand(testCase: SplitCase) {
+        let (entrypoint, cmd) = OCIImageArchive.splitCommand(testCase.command, sourceEntrypoint: testCase.sourceEntrypoint)
+        #expect(entrypoint == testCase.entrypoint)
+        #expect(cmd == testCase.cmd)
+    }
+
     @Test(arguments: ["index.json", "./index.json", "/index.json"])
     func readsTopLevelIndex(path: String) throws {
         try withArchive([.file("oci-layout", Data("{}".utf8)), .file(path, try indexData(name: "a:1"))]) { archive in
