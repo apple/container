@@ -102,6 +102,7 @@ extension BuildOptions {
             let dnsDomain = self.dns.domain
             let dnsSearchDomains = self.dns.searchDomains
             let dnsOptions = self.dns.options
+            let debug = self.logOptions.debug
             let networks = self.networks
 
             // Ensure the builder is started (or restarted) with the correct SSH configuration
@@ -112,6 +113,7 @@ extension BuildOptions {
                 memory: memory,
                 log: log,
                 ssh: ssh == "default",
+                debug: debug,
                 dnsNameservers: dnsNameservers,
                 dnsDomain: dnsDomain,
                 dnsSearchDomains: dnsSearchDomains,
@@ -122,12 +124,12 @@ extension BuildOptions {
             )
 
             let builder: Builder? = try await withThrowingTaskGroup(of: Builder.self) {
-                [vsockPort, cpus, memory, dnsNameservers, dnsDomain, dnsSearchDomains, dnsOptions, networks, ssh] group in
+                [vsockPort, cpus, memory, dnsNameservers, dnsDomain, dnsSearchDomains, dnsOptions, networks, ssh, debug] group in
                 defer {
                     group.cancelAll()
                 }
 
-                group.addTask { [vsockPort, cpus, memory, log, dnsNameservers, dnsDomain, dnsSearchDomains, dnsOptions, networks, ssh] in
+                group.addTask { [vsockPort, cpus, memory, log, dnsNameservers, dnsDomain, dnsSearchDomains, dnsOptions, networks, ssh, debug] in
                     let client = ContainerClient()
                     while true {
                         do {
@@ -150,6 +152,7 @@ extension BuildOptions {
                                 memory: memory,
                                 log: log,
                                 ssh: ssh == "default",
+                                debug: debug,
                                 dnsNameservers: dnsNameservers,
                                 dnsDomain: dnsDomain,
                                 dnsSearchDomains: dnsSearchDomains,

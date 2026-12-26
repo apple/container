@@ -16,6 +16,7 @@
 
 import ArgumentParser
 import ContainerAPIClient
+import ContainerResource
 import Foundation
 
 extension Application.VolumeCommand {
@@ -23,10 +24,23 @@ extension Application.VolumeCommand {
         public init() {}
         public static let configuration = CommandConfiguration(
             commandName: "prune",
-            abstract: "Remove volumes with no container references")
+            abstract: "Remove anonymous volumes with no container references")
 
         @OptionGroup
         public var logOptions: Flags.Logging
+
+        @Flag(name: .shortAndLong, help: "Remove all unused volumes, not just anonymous ones")
+        var all: Bool = false
+
+        static func volumesToPrune(
+            from allVolumes: [VolumeConfiguration],
+            inUse volumesInUse: Set<String>,
+            all: Bool
+        ) -> [VolumeConfiguration] {
+            allVolumes.filter { volume in
+                !volumesInUse.contains(volume.name) && (all || volume.isAnonymous)
+            }
+        }
 
         public func run() async throws {
             let allVolumes = try await ClientVolume.list()
@@ -43,9 +57,11 @@ extension Application.VolumeCommand {
                 }
             }
 
-            let volumesToPrune = allVolumes.filter { volume in
-                !volumesInUse.contains(volume.name)
-            }
+            let volumesToPrune = Self.volumesToPrune(
+                from: allVolumes,
+                inUse: volumesInUse,
+                all: all
+            )
 
             var prunedVolumes = [String]()
             var totalSize: UInt64 = 0

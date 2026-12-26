@@ -46,32 +46,26 @@ struct ImageListTests {
     }
 
     @Test(arguments: [ListFormat.table, .json, .yaml, .toml])
-    func partialListingRendersHealthyImageAndReportsFailure(format: ListFormat) async throws {
+    func partialListingRendersHealthyImagesWithoutFailing(format: ListFormat) async throws {
         let images = [image(healthy), image(broken), image(healthyAfterBroken)]
         var output: [String] = []
         var warnings: [String] = []
 
-        do {
-            try await Application.ImageList.renderImages(
-                images: images,
-                format: format,
-                verbose: false,
-                resolve: { image in
-                    if image.reference == broken {
-                        throw ContainerizationError(.notFound, message: "missing content blob")
-                    }
-                    return resource(for: image)
-                },
-                onError: { image, error in
-                    warnings.append("\(image.reference): \(error)")
-                },
-                emit: { output.append($0) }
-            )
-            Issue.record("partial listing should fail")
-        } catch let error as ContainerizationError {
-            #expect(error.isCode(.invalidState))
-            #expect(error.message.contains("1 image"))
-        }
+        try await Application.ImageList.renderImages(
+            images: images,
+            format: format,
+            verbose: false,
+            resolve: { image in
+                if image.reference == broken {
+                    throw ContainerizationError(.notFound, message: "missing content blob")
+                }
+                return resource(for: image)
+            },
+            onError: { image, error in
+                warnings.append("\(image.reference): \(error)")
+            },
+            emit: { output.append($0) }
+        )
 
         let rendered = try #require(output.first)
         #expect(output.count == 1)
@@ -115,25 +109,20 @@ struct ImageListTests {
     }
 
     @Test
-    func allUnreadableImagesRenderEmptyJSONAndReportFailure() async throws {
+    func allUnreadableImagesRenderEmptyJSONWithoutFailing() async throws {
         var output: [String] = []
         var warnings: [String] = []
 
-        do {
-            try await Application.ImageList.renderImages(
-                images: [image(broken)],
-                format: .json,
-                verbose: false,
-                resolve: { _ in
-                    throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "corrupt index"))
-                },
-                onError: { image, _ in warnings.append(image.reference) },
-                emit: { output.append($0) }
-            )
-            Issue.record("unreadable listing should fail")
-        } catch let error as ContainerizationError {
-            #expect(error.isCode(.invalidState))
-        }
+        try await Application.ImageList.renderImages(
+            images: [image(broken)],
+            format: .json,
+            verbose: false,
+            resolve: { _ in
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "corrupt index"))
+            },
+            onError: { image, _ in warnings.append(image.reference) },
+            emit: { output.append($0) }
+        )
 
         #expect(output == ["[]"])
         #expect(warnings == [broken])

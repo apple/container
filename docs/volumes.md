@@ -31,6 +31,11 @@ total 4
 %
 </pre>
 
+> [!WARNING]
+> A read-write bind mount lets the container modify the host files you share. Mount
+> host data read-only (`ro` or `readonly`) for images you don't trust, and review your
+> bind mounts each time you start a container.
+
 ## Named volumes
 
 Named volumes offer complementary features to bind mounts. Use a named volume when you
@@ -95,15 +100,17 @@ container volume inspect foo
 A volume's image is sparse, so `sizeInBytes` reports the size the volume can grow to —
 512 GiB by default — rather than the space it currently occupies on disk.
 
-Remove every volume that has no container referencing it:
+Remove anonymous volumes that have no container referencing them. Add `--all` to remove
+named volumes with no container references as well:
 
 ```bash
 container volume prune
+container volume prune --all
 ```
 
 > [!WARNING]
-> `container volume prune` deletes the volumes and their contents immediately, and the data
-> can't be recovered.
+> `container volume prune` deletes the selected volumes and their contents immediately, and
+> the data can't be recovered.
 
 Mount a named volume the same way you bind-mount a host directory, using the volume
 name as the source:
@@ -139,7 +146,7 @@ container run -v $VOL:/data alpine
 
 > [!NOTE]
 > Unlike Docker, anonymous volumes aren't deleted automatically when the container is
-> removed with `--rm`. Delete them explicitly:
+> removed with `--rm`. Remove them with `container volume prune`, or delete one explicitly:
 >
 > ```bash
 > container volume delete $VOL

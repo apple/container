@@ -36,3 +36,6 @@ _serve/
 # Default APP_ROOT and SCRATCH_ROOT for local test runs.
 .test-data/
 .test-scratch/
+
+# Application data for the services that build cluster-shim. It persists between builds.
+.shim-data/

@@ -33,6 +33,9 @@ DEST_DIR ?= /usr/local/
 SUDO ?= sudo
 RESOURCES_DIR = $(DEST_DIR)libexec/container/plugins/cluster/resources
 ROOT_DIR := $(shell git rev-parse --show-toplevel 2>/dev/null)
+# The container CLI that runs the build. The root Makefile sets it to the copy that it
+# installs under the project.
+CONTAINER_CLI ?= container
 CONTAINERD_REPO ?= https://github.com/containerd/containerd.git
 # containerd v2.4.2
 CONTAINERD_COMMIT := b7a25261e029d68978bbf290df0a62fc819b3c51
@@ -44,9 +47,10 @@ CRI_API_DIR_IN_REPO := .local/cluster-shim/cri-api
 
 # Fails with instructions when container services are not running.
 define require_container
-	@container system status > /dev/null 2>&1 || { \
-		echo "Error: building cluster-shim needs running container services. Run 'container system start'," >&2; \
-		echo "or set CLUSTER_SHIM_BINARY to a binary built on Linux with 'make -C cluster-shim build-native'." >&2; \
+	@$(CONTAINER_CLI) system status > /dev/null 2>&1 || { \
+		echo "Error: building cluster-shim needs running container services. Run 'make cluster-shim' in the" >&2; \
+		echo "repository root, which starts them for the build, or start them with '$(CONTAINER_CLI) system start'." >&2; \
+		echo "To use a binary built on Linux instead, set CLUSTER_SHIM_BINARY and build it with 'make -C cluster-shim build-native'." >&2; \
 		exit 1; }
 endef
 
@@ -54,9 +58,9 @@ endef
 # a persistent build volume at /build.
 define linux_run
 	$(require_container)
-	@container image inspect $(BUILD_IMAGE) > /dev/null 2>&1 || "$(MAKE)" image
-	@container volume inspect $(BUILD_VOLUME) > /dev/null 2>&1 || container volume create $(BUILD_VOLUME) > /dev/null
-	@container run --tty --rm --memory 8g --cpus 8 \
+	@$(CONTAINER_CLI) image inspect $(BUILD_IMAGE) > /dev/null 2>&1 || "$(MAKE)" image
+	@$(CONTAINER_CLI) volume inspect $(BUILD_VOLUME) > /dev/null 2>&1 || $(CONTAINER_CLI) volume create $(BUILD_VOLUME) > /dev/null
+	@$(CONTAINER_CLI) run --tty --rm --memory 8g --cpus 8 \
 		-v "$(ROOT_DIR)":/workspace \
 		-v $(BUILD_VOLUME):/build \
 		-w /workspace/cluster-shim \
@@ -67,7 +71,7 @@ endef
 .PHONY: image
 image:
 	$(require_container)
-	@container build -t $(BUILD_IMAGE) \
+	@$(CONTAINER_CLI) build -t $(BUILD_IMAGE) \
 		--build-arg SWIFT_VERSION=$(SWIFT_VERSION) \
 		--build-arg SWIFT_SDK_URL=$(SWIFT_SDK_URL) \
 		--build-arg SWIFT_SDK_CHECKSUM=$(SWIFT_SDK_CHECKSUM) \
@@ -135,5 +139,3 @@ install: build
 .PHONY: clean
 clean:
 	@rm -rf bin .build
-	@container image delete --force $(BUILD_IMAGE) > /dev/null 2>&1 || true
-	@container volume delete $(BUILD_VOLUME) > /dev/null 2>&1 || true

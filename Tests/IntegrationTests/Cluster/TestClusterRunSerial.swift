@@ -67,12 +67,14 @@ struct TestClusterRunSerial {
         }
     }
 
+    // Server addresses only need the API server, so these clusters skip the CNI: `create` then
+    // returns without waiting for the node and CoreDNS to become ready.
     @Test func testConcurrentCreateGetsDifferentServerAddresses() async throws {
         try await ContainerFixture.with { f in
             let name1 = "cluster-\(f.testID)-a"
             let name2 = "cluster-\(f.testID)-b"
-            try f.createCluster(name: name1)
-            try f.createCluster(name: name2)
+            try f.createCluster(name: name1, args: ["--cni", "NONE"])
+            try f.createCluster(name: name2, args: ["--cni", "NONE"])
 
             #expect(try f.getContainerStatus(name1) == "running")
             #expect(try f.getContainerStatus(name2) == "running")

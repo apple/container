@@ -230,6 +230,21 @@ public actor ContainersService {
         }
     }
 
+    /// The bundle directory for the container `id`.
+    ///
+    /// `id` has to be a single ordinary path component, so it can't name a directory outside
+    /// `containerRoot`. This checks path safety only. `ContainersHarness` applies the container
+    /// naming rules to IDs from clients, and a container created by an earlier release can have a
+    /// name that those rules reject, so this doesn't repeat them.
+    private nonisolated func containerBundlePath(id: String) throws -> URL {
+        // `FilePath.Component` truncates at a NUL instead of rejecting it, so also check that the
+        // component is the whole ID. Otherwise two different IDs could name the same directory.
+        guard let component = FilePath.Component(id), component.kind == .regular, component.string == id else {
+            throw ContainerizationError(.invalidArgument, message: "container ID is not a valid path component")
+        }
+        return self.containerRoot.appendingPathComponent(component.string)
+    }
+
     /// Calculate disk usage for containers
     /// - Returns: Tuple of (total count, active count, total size, reclaimable size)
     public func calculateDiskUsage() async -> (Int, Int, UInt64, UInt64) {
@@ -239,7 +254,9 @@ public actor ContainersService {
             var activeCount = 0
 
             for (id, state) in await self.containers {
-                let bundlePath = self.containerRoot.appendingPathComponent(id)
+                guard let bundlePath = try? self.containerBundlePath(id: id) else {
+                    continue
+                }
                 let containerSize = FileManager.default.allocatedSize(of: bundlePath)
                 totalSize += containerSize
 
@@ -286,6 +303,9 @@ public actor ContainersService {
             )
         }
 
+        // Refuse an ID that can't be a single directory name before taking the lock or touching the disk.
+        let path = try self.containerBundlePath(id: configuration.id)
+
         try await self.lock.withLock(logMetadata: ["acquirer": "\(#function)", "id": "\(configuration.id)"]) { context in
             guard await self.containers[configuration.id] == nil else {
                 throw ContainerizationError(
@@ -309,7 +329,6 @@ public actor ContainersService {
 
             try ContainerConfiguration.Resources.validate(memoryInBytes: configuration.resources.memoryInBytes)
 
-            let path = self.containerRoot.appendingPathComponent(configuration.id)
             let systemPlatform = kernel.platform
 
             // Fetch init image (custom or default)
@@ -393,7 +412,7 @@ public actor ContainersService {
                 return
             }
 
-            let path = self.containerRoot.appendingPathComponent(id)
+            let path = try self.containerBundlePath(id: id)
             let (config, _) = try Self.getContainerConfiguration(at: path)
             try AttachmentNameValidator.validateStored(id: id, networks: config.networks)
 
@@ -725,7 +744,7 @@ public actor ContainersService {
         // (container foo not found) however.
         do {
             _ = try _getContainerState(id: id)
-            let path = self.containerRoot.appendingPathComponent(id)
+            let path = try self.containerBundlePath(id: id)
             let bundle = ContainerResource.Bundle(path: path)
             // A missing log means there are no messages yet, not that the bundle is broken: the
             // runtime creates both at bootstrap, so a container that has never been started has
@@ -913,7 +932,7 @@ public actor ContainersService {
             )
         }
 
-        let containerPath = self.containerRoot.appendingPathComponent(id).path
+        let containerPath = try self.containerBundlePath(id: id).path
 
         return FileManager.default.allocatedSize(of: URL(fileURLWithPath: containerPath))
     }
@@ -922,7 +941,7 @@ public actor ContainersService {
         self.log.debug("\(#function)")
 
         let state = try self._getContainerState(id: id)
-        let path = self.containerRoot.appendingPathComponent(id)
+        let path = try self.containerBundlePath(id: id)
         let bundle = ContainerResource.Bundle(path: path)
         let rootfs = bundle.containerRootfsBlock
 
@@ -984,7 +1003,7 @@ public actor ContainersService {
         // Shutdown and deregister the runtime service
         self.log.info("shutting down runtime service", metadata: ["id": "\(id)"])
 
-        let path = self.containerRoot.appendingPathComponent(id)
+        let path = try self.containerBundlePath(id: id)
         let bundle = ContainerResource.Bundle(path: path)
         let config = try bundle.configuration
         let label = Self.fullLaunchdServiceLabel(
@@ -1065,7 +1084,7 @@ public actor ContainersService {
         // the init process" lifecycle fails before actually fork+exec'ing
         // the OCI runtime.
         await self.exitMonitor.stopTracking(id: id)
-        let path = self.containerRoot.appendingPathComponent(id)
+        let path = try self.containerBundlePath(id: id)
 
         // Try to get config for service deregistration
         // Don't fail if bundle is incomplete
@@ -1120,7 +1139,7 @@ public actor ContainersService {
     }
 
     private func getContainerCreationOptions(id: String) throws -> ContainerCreateOptions {
-        let path = self.containerRoot.appendingPathComponent(id)
+        let path = try self.containerBundlePath(id: id)
         let bundle = ContainerResource.Bundle(path: path)
         let options: ContainerCreateOptions = try bundle.load(filename: "options.json")
         return options

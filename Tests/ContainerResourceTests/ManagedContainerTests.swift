@@ -67,6 +67,19 @@ struct ManagedContainerTests {
         #expect(!ManagedContainer.nameValid(tooLongName))
     }
 
+    @Test(
+        "nameValid rejects names that could leave a directory or break a path",
+        arguments: ["", "..", ".", "../x", "x/..", "a/b", "/abs", ".hidden", "a\0b", "a\nb", "a\r\n", "a b", "%2e%2e", "\u{ff41}\u{ff42}", "caf\u{e9}"]
+    )
+    func nameValidRejectsUnsafeNames(_ name: String) {
+        #expect(!ManagedContainer.nameValid(name))
+    }
+
+    @Test("nameValid accepts ordinary names", arguments: ["web-1", "a.b", "a_b", "ab", "A1", "my.container-2"])
+    func nameValidAcceptsOrdinaryNames(_ name: String) {
+        #expect(ManagedContainer.nameValid(name))
+    }
+
     @Test func generateIdIsLowercasedUUID() {
         let id = ManagedContainer.generateId()
         #expect(id == id.lowercased())
