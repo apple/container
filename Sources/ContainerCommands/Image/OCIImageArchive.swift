@@ -40,11 +40,12 @@ enum OCIImageArchive {
         let process = container.configuration.initProcess
         var labels = sourceImage.config?.labels ?? [:]
         labels.merge(container.configuration.labels) { _, containerValue in containerValue }
+        let (entrypoint, cmd) = splitCommand([process.executable] + process.arguments, sourceEntrypoint: sourceImage.config?.entrypoint)
         let imageConfig = ImageConfig(
             user: process.user.description,
             env: process.environment,
-            entrypoint: [process.executable],
-            cmd: process.arguments,
+            entrypoint: entrypoint,
+            cmd: cmd,
             workingDir: process.workingDirectory,
             labels: labels,
             stopSignal: container.configuration.stopSignal
@@ -91,6 +92,22 @@ enum OCIImageArchive {
         try archiveWriter.archiveDirectory(layoutDirectory)
         try archiveWriter.finishEncoding()
         return imageArchive
+    }
+
+    /// Splits a container's command into the `Entrypoint` and `Cmd` of its committed image.
+    ///
+    /// The container configuration only has the merged command, so the split comes from the
+    /// source image's entrypoint. An `--entrypoint` override is only detected when the source
+    /// image has an entrypoint. Otherwise the override becomes the first word of `Cmd`.
+    static func splitCommand(_ command: [String], sourceEntrypoint: [String]?) -> (entrypoint: [String]?, cmd: [String]?) {
+        // A single empty string clears the image entrypoint.
+        guard let sourceEntrypoint, !sourceEntrypoint.isEmpty, sourceEntrypoint != [""] else {
+            return (nil, command)
+        }
+        // An `--entrypoint` override is always one word.
+        let entrypoint = command.starts(with: sourceEntrypoint) ? sourceEntrypoint : Array(command.prefix(1))
+        let cmd = Array(command.dropFirst(entrypoint.count))
+        return (entrypoint, cmd.isEmpty ? nil : cmd)
     }
 }
 
