@@ -84,14 +84,18 @@ Two differences worth knowing:
 | daemon logs | `container system logs` |
 | `docker events` | — no equivalent |
 
-`docker system prune` has no single equivalent. Run the four prunes:
+`docker system prune` has no single equivalent. Run the three prunes:
 
 ```bash
 container prune                 # stopped containers
 container image prune
-container volume prune
 container network prune
 ```
+
+For `docker system prune --volumes`, also run `container volume prune`. Like
+`docker volume prune`, it deletes only anonymous volumes no container references, and `--all`
+adds named ones. Through 1.8.0 it has no `--all` and always deletes named volumes too. Run it
+only when the user asks; see `references/storage.md`.
 
 ## Replacing a compose file
 

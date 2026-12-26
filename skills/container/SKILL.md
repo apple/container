@@ -52,6 +52,9 @@ equivalent. Check `references/docker-migration.md` before assuming anything else
   binds a host port; it is not needed for basic reachability. Get IPs from `container inspect`.
 - **Builds run in a builder container.** If a build fails oddly, check `container builder
   status`; `container builder start` takes `--cpus` and `--memory`.
+- **Nothing caps or reclaims disk use on its own.** Each volume, container, and image snapshot
+  is a sparse image that can reach 512 GiB. Create volumes with `-s`, delete what you created by
+  name, and never prune without asking. See `references/storage.md`.
 - **Name resolution takes three steps, and works only on the `default` network:**
 
   ```bash
@@ -89,4 +92,5 @@ containerized application. See `references/container-machines.md`.
 
 - `references/docker-migration.md` — full mapping, what has no equivalent, replacing compose
 - `references/container-machines.md` — container machine workflows and host integrations
+- `references/storage.md` — disk growth, sizing volumes, cleaning up by name
 - `container <command> --help` — authoritative flags, always current
