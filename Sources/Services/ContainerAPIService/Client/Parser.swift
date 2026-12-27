@@ -477,6 +477,16 @@ public struct Parser {
             case "readonly", "ro":
                 key = "ro"
                 skipValue = true
+                if keyVal.count == 2 {
+                    let text = String(keyVal[1])
+                    guard let readOnly = text == "1" ? true : text == "0" ? false : parseBool(string: text) else {
+                        throw ContainerizationError(.invalidArgument, message: "invalid boolean value \(text) for \(first) in mount \(mount)")
+                    }
+                    if !readOnly {
+                        directives.removeValue(forKey: key)
+                        continue
+                    }
+                }
             default:
                 throw ContainerizationError(.invalidArgument, message: "unknown directive \(key) when parsing mount \(mount)")
             }

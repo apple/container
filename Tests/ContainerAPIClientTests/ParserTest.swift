@@ -571,6 +571,34 @@ struct ParserTest {
         }
     }
 
+    @Test(arguments: [
+        ("readonly", true),
+        ("ro", true),
+        ("readonly=true", true),
+        ("readonly=false", false),
+        ("ro=false", false),
+        ("readonly=1", true),
+        ("readonly=0", false),
+        ("readonly,readonly=false", false),
+    ])
+    func testMountReadOnlyValue(directive: String, readOnly: Bool) throws {
+        let result = try Parser.mount("type=tmpfs,dst=/foo,\(directive)")
+
+        switch result {
+        case .filesystem(let fs):
+            #expect(fs.options.contains("ro") == readOnly)
+        case .volume:
+            #expect(Bool(false), "Expected filesystem mount, got volume")
+        }
+    }
+
+    @Test
+    func testMountReadOnlyInvalidValue() throws {
+        #expect(throws: ContainerizationError.self) {
+            _ = try Parser.mount("type=tmpfs,dst=/foo,readonly=no")
+        }
+    }
+
     @Test
     func testMountTmpfsWithMode() throws {
         let result = try Parser.mount("type=tmpfs,dst=/foo,size=64m,mode=1777")
