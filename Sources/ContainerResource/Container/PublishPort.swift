@@ -94,16 +94,30 @@ public struct PublishPort: Sendable, Codable {
 
 extension [PublishPort] {
     public func hasOverlaps() -> Bool {
-        var hostPorts = Set<String>()
+        var hostAddresses = [String: [IPAddress]]()
         for publishPort in self {
             for offset in 0..<publishPort.count {
                 let hostPortKey = "\(publishPort.hostPort + offset)/\(publishPort.proto.rawValue)"
-                guard !hostPorts.contains(hostPortKey) else {
+                let usedAddresses = hostAddresses[hostPortKey, default: []]
+                guard !usedAddresses.contains(where: { $0.overlaps(publishPort.hostAddress) }) else {
                     return true
                 }
-                hostPorts.insert(hostPortKey)
+                hostAddresses[hostPortKey] = usedAddresses + [publishPort.hostAddress]
             }
         }
         return false
+    }
+}
+
+extension IPAddress {
+    /// Returns `true` if listeners on both addresses would contend for the same port.
+    fileprivate func overlaps(_ other: IPAddress) -> Bool {
+        self == other || self.includes(other) || other.includes(self)
+    }
+
+    /// Returns `true` if this is a wildcard address that also accepts traffic for the other
+    /// address. The IPv6 wildcard listener is dual-stack, so it includes all IPv4 addresses.
+    private func includes(_ other: IPAddress) -> Bool {
+        isUnspecified && (isV6 || other.isV4)
     }
 }

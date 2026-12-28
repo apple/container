@@ -50,6 +50,37 @@ struct PublishPortTests {
         #expect(!ports.hasOverlaps())
     }
 
+    @Test(arguments: [
+        ("127.0.0.1", "::1"),
+        ("127.0.0.1", "192.168.1.10"),
+        ("0.0.0.0", "::1"),
+    ])
+    func testPublishPortsSamePortDifferentAddresses(first: String, second: String) throws {
+        let ports = [
+            try PublishPort(hostAddress: try IPAddress(first), hostPort: 8080, containerPort: 80, proto: .tcp, count: 1),
+            try PublishPort(hostAddress: try IPAddress(second), hostPort: 8080, containerPort: 80, proto: .tcp, count: 1),
+        ]
+        #expect(!ports.hasOverlaps())
+        #expect(!Array(ports.reversed()).hasOverlaps())
+    }
+
+    @Test(arguments: [
+        ("127.0.0.1", "127.0.0.1"),
+        ("::1", "::1"),
+        ("0.0.0.0", "127.0.0.1"),
+        ("::", "::1"),
+        ("::", "127.0.0.1"),
+        ("::", "0.0.0.0"),
+    ])
+    func testPublishPortsSamePortConflictingAddresses(first: String, second: String) throws {
+        let ports = [
+            try PublishPort(hostAddress: try IPAddress(first), hostPort: 8080, containerPort: 80, proto: .tcp, count: 1),
+            try PublishPort(hostAddress: try IPAddress(second), hostPort: 8080, containerPort: 80, proto: .tcp, count: 1),
+        ]
+        #expect(ports.hasOverlaps())
+        #expect(Array(ports.reversed()).hasOverlaps())
+    }
+
     @Test
     func testPublishPortHostPortOverflowRejected() throws {
         #expect(throws: (any Error).self) {
