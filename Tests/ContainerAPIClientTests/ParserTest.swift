@@ -362,6 +362,88 @@ struct ParserTest {
     }
 
     @Test
+    func testPublishSocketExistingRegularFileIsNotRemoved() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-publish-socket-file-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let filePath = tempDir.appendingPathComponent("config.txt").path
+        let testContent = "critical user data"
+        try testContent.write(toFile: filePath, atomically: true, encoding: .utf8)
+
+        #expect {
+            _ = try Parser.publishSocket("\(filePath):/var/run/app.sock")
+        } throws: { error in
+            guard let error = error as? ContainerizationError else {
+                return false
+            }
+            return error.description.contains("is not a socket; refusing to overwrite")
+        }
+
+        #expect(FileManager.default.fileExists(atPath: filePath))
+        let remainingContent = try String(contentsOfFile: filePath, encoding: .utf8)
+        #expect(remainingContent == testContent)
+    }
+
+    @Test
+    func testPublishSocketExistingSymlinkIsNotRemoved() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-publish-socket-symlink-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let targetFile = tempDir.appendingPathComponent("target.txt").path
+        let symlinkPath = tempDir.appendingPathComponent("symlink.sock").path
+        let testContent = "data to preserve"
+        try testContent.write(toFile: targetFile, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: symlinkPath, withDestinationPath: targetFile)
+
+        #expect {
+            _ = try Parser.publishSocket("\(symlinkPath):/var/run/app.sock")
+        } throws: { error in
+            guard let error = error as? ContainerizationError else {
+                return false
+            }
+            return error.description.contains("is not a socket; refusing to overwrite")
+        }
+
+        let symlinkAttrs = try FileManager.default.attributesOfItem(atPath: symlinkPath)
+        #expect(symlinkAttrs[.type] as? FileAttributeType == .typeSymbolicLink)
+        #expect(FileManager.default.fileExists(atPath: targetFile))
+        let remainingContent = try String(contentsOfFile: targetFile, encoding: .utf8)
+        #expect(remainingContent == testContent)
+    }
+
+    @Test
+    func testPublishSocketDanglingSymlinkIsNotRemoved() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("test-publish-socket-dangling-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let missingTarget = tempDir.appendingPathComponent("missing.txt").path
+        let symlinkPath = tempDir.appendingPathComponent("dangling.sock").path
+        try FileManager.default.createSymbolicLink(atPath: symlinkPath, withDestinationPath: missingTarget)
+
+        #expect {
+            _ = try Parser.publishSocket("\(symlinkPath):/var/run/app.sock")
+        } throws: { error in
+            guard let error = error as? ContainerizationError else {
+                return false
+            }
+            return error.description.contains("is not a socket; refusing to overwrite")
+        }
+
+        let symlinkAttrs = try FileManager.default.attributesOfItem(atPath: symlinkPath)
+        #expect(symlinkAttrs[.type] as? FileAttributeType == .typeSymbolicLink)
+        #expect(!FileManager.default.fileExists(atPath: missingTarget))
+    }
+
+    @Test
     func testRelativePaths() throws {
         // Test bind mount with relative path "."
         do {
