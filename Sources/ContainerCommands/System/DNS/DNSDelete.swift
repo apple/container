@@ -46,6 +46,8 @@ extension Application {
             var localhostIP: IPAddress?
             do {
                 localhostIP = try resolver.deleteDomain(name: domainName)
+            } catch let error as ContainerizationError {
+                throw error
             } catch {
                 throw ContainerizationError(.invalidState, message: "cannot delete domain (try sudo?)")
             }
