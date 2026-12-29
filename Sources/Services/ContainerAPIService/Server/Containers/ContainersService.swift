@@ -30,6 +30,7 @@ import ContainerizationOS
 import Foundation
 import Logging
 import SystemPackage
+import TerminalProgress
 
 public actor ContainersService {
     struct ContainerState {
@@ -957,6 +958,61 @@ public actor ContainersService {
         default:
             throw ContainerizationError(.invalidState, message: "container must be running or stopped")
         }
+    }
+
+    /// Create an image from a container's current filesystem and configuration.
+    ///
+    /// The task is cancelled when the client disconnects. The steps check for that so an
+    /// interrupted commit stops at the next step and doesn't create the image.
+    public func commit(
+        id: String,
+        reference: String,
+        progressUpdate: ProgressUpdateHandler? = nil
+    ) async throws -> ImageDescription {
+        let state = try self._getContainerState(id: id)
+        let snapshot = state.snapshot
+        let normalizedReference = try ClientImage.normalizeReference(reference, containerSystemConfig: containerSystemConfig)
+        let replaced = try Utility.infraImages(replacedBy: [normalizedReference], containerSystemConfig: containerSystemConfig)
+        if !replaced.isEmpty {
+            #if DEBUG
+            log.warning("replacing container system image", metadata: ["images": "\(replaced)"])
+            #else
+            throw ContainerizationError(
+                .invalidArgument,
+                message: "cannot commit container: it would replace \(replaced.joined(separator: ", ")), which is reserved for container system images"
+            )
+            #endif
+        }
+        let sourceImage = try await ClientImage(description: snapshot.configuration.image)
+            .config(for: snapshot.configuration.platform)
+
+        let temporaryDirectory = FileManager.default.uniqueTemporaryDirectory()
+        try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: temporaryDirectory)
+        }
+
+        await progressUpdate?([.setDescription("Exporting container filesystem")])
+        let rootfsArchive = temporaryDirectory.appendingPathComponent("rootfs.tar")
+        try await exportRootfs(id: id, archive: rootfsArchive)
+        try Task.checkCancellation()
+
+        await progressUpdate?([.setDescription("Creating image archive")])
+        let imageArchive = try await OCIImageArchive.create(
+            from: rootfsArchive,
+            in: temporaryDirectory,
+            reference: normalizedReference,
+            container: snapshot,
+            sourceImage: sourceImage
+        )
+        try Task.checkCancellation()
+
+        await progressUpdate?([.setDescription("Loading image")])
+        let result = try await ClientImage.load(from: imageArchive.path())
+        guard let image = result.images.first(where: { $0.reference == normalizedReference }) else {
+            throw ContainerizationError(.internalError, message: "committed image was not returned by image load")
+        }
+        return image.description
     }
 
     public func clean(id: String) async throws {

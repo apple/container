@@ -21,21 +21,24 @@ import ContainerizationOCI
 import Foundation
 import SystemPackage
 
-enum OCIImageArchive {
+package enum OCIImageArchive {
     /// The annotations that name an image in an archive's top-level index.
-    static let nameAnnotationKeys = [
+    package static let nameAnnotationKeys = [
         AnnotationKeys.openContainersImageName,
         AnnotationKeys.containerdImageName,
         AnnotationKeys.containerizationImageName,
     ]
 
-    static func create(
+    /// Creates an OCI image archive with the root filesystem as its only layer.
+    ///
+    /// This is async so that hashing and archiving a large filesystem doesn't block the calling actor.
+    package static func create(
         from rootfsArchive: URL,
         in temporaryDirectory: URL,
         reference: String,
         container: ContainerSnapshot,
         sourceImage: Image
-    ) throws -> URL {
+    ) async throws -> URL {
         let platform = container.configuration.platform
         let process = container.configuration.initProcess
         var labels = sourceImage.config?.labels ?? [:]
@@ -56,6 +59,7 @@ enum OCIImageArchive {
         let contentWriter = try ContentWriter(for: blobsDirectory)
 
         var result = try contentWriter.create(from: rootfsArchive)
+        try Task.checkCancellation()
         let layerDescriptor = Descriptor(mediaType: MediaTypes.imageLayer, digest: result.digest.digestString, size: result.size)
         let created = ISO8601DateFormatter().string(from: Date())
         let config = Image(
@@ -96,7 +100,7 @@ enum OCIImageArchive {
 
 extension OCIImageArchive {
     /// Returns every image name declared in the archive's top-level index.
-    static func imageNames(in archive: URL) throws -> [String] {
+    package static func imageNames(in archive: URL) throws -> [String] {
         try indexes(in: archive)
             .flatMap { $0.manifests }
             .flatMap { descriptor in nameAnnotationKeys.compactMap { descriptor.annotations?[$0] } }
@@ -108,7 +112,7 @@ extension OCIImageArchive {
     /// looked at the first `index.json` could see a different index than the one that
     /// gets loaded. This returns all of them. Linked entries are rejected; the loader
     /// doesn't read a linked `index.json` either.
-    static func indexes(in archive: URL) throws -> [ContainerizationOCI.Index] {
+    package static func indexes(in archive: URL) throws -> [ContainerizationOCI.Index] {
         let reader = try ArchiveReader(file: archive)
         var indexes: [ContainerizationOCI.Index] = []
         for (entry, dataReader) in reader.makeStreamingIterator() {

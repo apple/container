@@ -17,7 +17,7 @@
 import ArgumentParser
 import ContainerAPIClient
 import Foundation
-import SystemPackage
+import TerminalProgress
 
 extension Application {
     public struct ContainerCommit: AsyncLoggableCommand {
@@ -40,34 +40,32 @@ extension Application {
 
         public func run() async throws {
             let client = ContainerClient()
-            let containerSystemConfig = try await ClientHealthCheck.loadContainerSystemConfig()
-            let normalizedReference = try ClientImage.normalizeReference(reference, containerSystemConfig: containerSystemConfig)
-            let snapshot = try await client.get(id: id)
-            let platform = snapshot.configuration.platform
-            let sourceImage = try await ClientImage(description: snapshot.configuration.image).config(for: platform)
-            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-
-            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            let progressConfig = try ProgressConfig(
+                showTasks: true,
+                showItems: true,
+                totalTasks: 4
+            )
+            let progress = ProgressBar(config: progressConfig)
             defer {
-                try? FileManager.default.removeItem(at: tempDir)
+                progress.finish()
             }
+            progress.start()
 
-            let rootfsArchive = tempDir.appendingPathComponent("rootfs.tar")
-            try await client.export(id: id, archive: rootfsArchive)
-
-            let imageArchive = try OCIImageArchive.create(
-                from: rootfsArchive,
-                in: tempDir,
-                reference: normalizedReference,
-                container: snapshot,
-                sourceImage: sourceImage
+            let taskManager = ProgressTaskCoordinator()
+            let commitTask = await taskManager.startTask()
+            let image = try await client.commit(
+                id: id,
+                reference: reference,
+                progressUpdate: ProgressTaskCoordinator.handler(for: commitTask, from: progress.handler)
             )
 
-            try await ImageLoad.load(
-                from: FilePath(imageArchive.path()),
-                containerSystemConfig: containerSystemConfig,
-                log: log
-            )
+            let unpackTask = await taskManager.startTask()
+            progress.set(description: "Unpacking image")
+            progress.set(itemsName: "entries")
+            try await image.unpack(platform: nil, progressUpdate: ProgressTaskCoordinator.handler(for: unpackTask, from: progress.handler))
+            await taskManager.finish()
+            progress.finish()
+            print(image.reference)
         }
     }
 }

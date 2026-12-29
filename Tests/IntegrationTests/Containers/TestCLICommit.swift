@@ -22,13 +22,34 @@ import SystemPackage
 import Testing
 
 @Suite
-struct TestCLICommitCommand {
+struct TestCLICommit {
     @Test func testCommitStoppedContainer() async throws {
         try await testCommit(stopBeforeCommit: true)
     }
 
     @Test func testCommitRunningContainer() async throws {
         try await testCommit(stopBeforeCommit: false)
+    }
+
+    @Test func testCommitNormalizesShortReference() async throws {
+        try await ContainerFixture.with { f in
+            let image = WarmupImage.alpine320.rawValue
+            let reference = "committed-\(f.testID)"
+            f.addCleanup { try? f.doRemoveImages([reference]) }
+
+            try await f.withContainer(image: image, autoRemove: false) { name in
+                try f.doStop(name)
+
+                let result = try f.run(["commit", name, reference])
+                try result.check("commit failed")
+
+                let committed = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                #expect(committed != reference)
+                #expect(committed.hasSuffix("/committed-\(f.testID):latest"))
+                #expect(try f.isImagePresent(committed))
+                try assertCommittedImageMetadata(f, reference: committed)
+            }
+        }
     }
 
     private func testCommit(stopBeforeCommit: Bool) async throws {
@@ -57,7 +78,7 @@ struct TestCLICommitCommand {
                 #expect(try f.isImagePresent(reference))
                 try assertCommittedImageMetadata(f, reference: reference)
 
-                try await f.withContainer(image: reference) { committedName in
+                try await f.withContainer(image: reference, tag: "committed", containerArgs: []) { committedName in
                     let output = try f.doExec(committedName, cmd: ["cat", "/committed-file"])
                     #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
 
@@ -85,7 +106,9 @@ struct TestCLICommitCommand {
         let manifestDescriptor = try #require(index.manifests.first)
         #expect(manifestDescriptor.annotations?["org.opencontainers.image.ref.name"] == reference)
 
-        let manifest = try decoder.decode(Manifest.self, from: blobData(manifestDescriptor, in: extractedDirectory))
+        // The image store wraps a loaded manifest in an index, and `image save` exports that index.
+        let imageIndex = try decoder.decode(Index.self, from: blobData(manifestDescriptor, in: extractedDirectory))
+        let manifest = try decoder.decode(Manifest.self, from: blobData(#require(imageIndex.manifests.first), in: extractedDirectory))
         #expect(manifest.layers.count == 1)
 
         let image = try decoder.decode(Image.self, from: blobData(manifest.config, in: extractedDirectory))
