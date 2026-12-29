@@ -17,6 +17,7 @@
 import ArgumentParser
 import ContainerAPIClient
 import Foundation
+import TerminalProgress
 
 extension Application {
     public struct ContainerCommit: AsyncLoggableCommand {
@@ -39,8 +40,31 @@ extension Application {
 
         public func run() async throws {
             let client = ContainerClient()
-            let image = try await client.commit(id: id, reference: reference)
-            try await image.unpack(platform: nil)
+            let progressConfig = try ProgressConfig(
+                showTasks: true,
+                showItems: true,
+                totalTasks: 4
+            )
+            let progress = ProgressBar(config: progressConfig)
+            defer {
+                progress.finish()
+            }
+            progress.start()
+
+            let taskManager = ProgressTaskCoordinator()
+            let commitTask = await taskManager.startTask()
+            let image = try await client.commit(
+                id: id,
+                reference: reference,
+                progressUpdate: ProgressTaskCoordinator.handler(for: commitTask, from: progress.handler)
+            )
+
+            let unpackTask = await taskManager.startTask()
+            progress.set(description: "Unpacking image")
+            progress.set(itemsName: "entries")
+            try await image.unpack(platform: nil, progressUpdate: ProgressTaskCoordinator.handler(for: unpackTask, from: progress.handler))
+            await taskManager.finish()
+            progress.finish()
             print(image.reference)
         }
     }

@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerAPIClient
 import ContainerResource
 import ContainerXPC
 import Containerization
@@ -417,7 +418,8 @@ public struct ContainersHarness: Sendable {
             throw ContainerizationError(.invalidArgument, message: "image reference cannot be empty")
         }
 
-        let image = try await service.commit(id: id, reference: reference)
+        let progressUpdateService = ProgressUpdateService(message: message)
+        let image = try await service.commit(id: id, reference: reference, progressUpdate: progressUpdateService?.handler)
         let data = try JSONEncoder().encode(image)
         let reply = message.reply()
         reply.set(key: .committedImage, value: data)

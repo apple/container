@@ -30,6 +30,7 @@ import ContainerizationOS
 import Foundation
 import Logging
 import SystemPackage
+import TerminalProgress
 
 public actor ContainersService {
     struct ContainerState {
@@ -959,7 +960,15 @@ public actor ContainersService {
         }
     }
 
-    public func commit(id: String, reference: String) async throws -> ImageDescription {
+    /// Create an image from a container's current filesystem and configuration.
+    ///
+    /// The task is cancelled when the client disconnects. The steps check for that so an
+    /// interrupted commit stops at the next step and doesn't create the image.
+    public func commit(
+        id: String,
+        reference: String,
+        progressUpdate: ProgressUpdateHandler? = nil
+    ) async throws -> ImageDescription {
         let state = try self._getContainerState(id: id)
         let snapshot = state.snapshot
         let normalizedReference = try ClientImage.normalizeReference(reference, containerSystemConfig: containerSystemConfig)
@@ -983,16 +992,22 @@ public actor ContainersService {
             try? FileManager.default.removeItem(at: temporaryDirectory)
         }
 
+        await progressUpdate?([.setDescription("Exporting container filesystem")])
         let rootfsArchive = temporaryDirectory.appendingPathComponent("rootfs.tar")
         try await exportRootfs(id: id, archive: rootfsArchive)
+        try Task.checkCancellation()
 
-        let imageArchive = try OCIImageArchive.create(
+        await progressUpdate?([.setDescription("Creating image archive")])
+        let imageArchive = try await OCIImageArchive.create(
             from: rootfsArchive,
             in: temporaryDirectory,
             reference: normalizedReference,
             container: snapshot,
             sourceImage: sourceImage
         )
+        try Task.checkCancellation()
+
+        await progressUpdate?([.setDescription("Loading image")])
         let result = try await ClientImage.load(from: imageArchive.path())
         guard let image = result.images.first(where: { $0.reference == normalizedReference }) else {
             throw ContainerizationError(.internalError, message: "committed image was not returned by image load")

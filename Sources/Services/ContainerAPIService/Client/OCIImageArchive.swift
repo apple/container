@@ -29,13 +29,16 @@ package enum OCIImageArchive {
         AnnotationKeys.containerizationImageName,
     ]
 
+    /// Creates an OCI image archive with the root filesystem as its only layer.
+    ///
+    /// This is async so that hashing and archiving a large filesystem doesn't block the calling actor.
     package static func create(
         from rootfsArchive: URL,
         in temporaryDirectory: URL,
         reference: String,
         container: ContainerSnapshot,
         sourceImage: Image
-    ) throws -> URL {
+    ) async throws -> URL {
         let platform = container.configuration.platform
         let process = container.configuration.initProcess
         var labels = sourceImage.config?.labels ?? [:]
@@ -56,6 +59,7 @@ package enum OCIImageArchive {
         let contentWriter = try ContentWriter(for: blobsDirectory)
 
         var result = try contentWriter.create(from: rootfsArchive)
+        try Task.checkCancellation()
         let layerDescriptor = Descriptor(mediaType: MediaTypes.imageLayer, digest: result.digest.digestString, size: result.size)
         let created = ISO8601DateFormatter().string(from: Date())
         let config = Image(
