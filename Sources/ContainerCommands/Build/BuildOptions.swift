@@ -40,11 +40,9 @@ public struct BuildOptions: ParsableArguments {
     @Option(
         name: .shortAndLong,
         help: ArgumentHelp("Add the architecture type to the build", valueName: "value"),
-        transform: { val in val.split(separator: ",").map { String($0) } }
+        transform: { val in val.split(separator: ",", omittingEmptySubsequences: false).map { String($0) } }
     )
-    public var arch: [[String]] = {
-        [[Arch.hostArchitecture().rawValue]]
-    }()
+    public var arch: [[String]] = []
 
     @Option(name: .long, help: ArgumentHelp("Set build-time variables", valueName: "key=val"))
     public var buildArg: [String] = []
@@ -85,11 +83,9 @@ public struct BuildOptions: ParsableArguments {
     @Option(
         name: .long,
         help: ArgumentHelp("Add the OS type to the build", valueName: "value"),
-        transform: { val in val.split(separator: ",").map { String($0) } }
+        transform: { val in val.split(separator: ",", omittingEmptySubsequences: false).map { String($0) } }
     )
-    public var os: [[String]] = {
-        [["linux"]]
-    }()
+    public var os: [[String]] = []
 
     @Option(
         name: .long,

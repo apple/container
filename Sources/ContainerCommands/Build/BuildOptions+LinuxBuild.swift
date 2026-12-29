@@ -30,8 +30,8 @@ import NIO
 import TerminalProgress
 
 extension BuildOptions {
-    /// Resolves the set of target platforms from `--platform`, the
-    /// `CONTAINER_DEFAULT_PLATFORM` environment variable, and `--os`/`--arch`.
+    /// Resolves the set of target platforms from `--platform`, `--os`/`--arch`,
+    /// and the `CONTAINER_DEFAULT_PLATFORM` environment variable.
     public func resolvePlatforms() throws -> Set<Platform> {
         var results: Set<Platform> = []
         for platform in (self.platform.flatMap { $0 }) {
@@ -45,12 +45,26 @@ extension BuildOptions {
             return results
         }
 
-        if let envPlatform = try DefaultPlatform.fromEnvironment(log: log) {
-            return [envPlatform]
+        let explicitOS = self.os.flatMap { $0 }
+        let explicitArch = self.arch.flatMap { $0 }
+
+        if self.os.contains(where: { $0.isEmpty }) || explicitOS.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            throw ValidationError("empty os value specified")
+        }
+        if self.arch.contains(where: { $0.isEmpty }) || explicitArch.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            throw ValidationError("empty arch value specified")
         }
 
-        for o in (self.os.flatMap { $0 }) {
-            for a in (self.arch.flatMap { $0 }) {
+        if explicitOS.isEmpty && explicitArch.isEmpty {
+            if let envPlatform = try DefaultPlatform.fromEnvironment(log: log) {
+                return [envPlatform]
+            }
+        }
+
+        let osList = explicitOS.isEmpty ? ["linux"] : explicitOS
+        let archList = explicitArch.isEmpty ? [Arch.hostArchitecture().rawValue] : explicitArch
+        for o in osList {
+            for a in archList {
                 guard let platform = try? Platform(from: "\(o)/\(a)") else {
                     throw ValidationError("invalid os/architecture combination \(o)/\(a)")
                 }
