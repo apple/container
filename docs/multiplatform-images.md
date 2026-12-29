@@ -33,3 +33,18 @@ The command to push your multiplatform image to a registry is no different than 
 ```bash
 container image push registry.example.com/fido/web-test:latest
 ```
+
+## Set a default platform
+
+Set `CONTAINER_DEFAULT_PLATFORM` to a platform such as `linux/amd64` to avoid passing `--platform` each time.
+
+For `container build` and `container image pull`, `push`, and `save`, the platform comes from the first of these that applies:
+
+- the `--platform` option
+- `--os` and `--arch` options
+- `CONTAINER_DEFAULT_PLATFORM`
+- the command's own fallback value
+
+When you pass only `--arch`, the OS is `linux`. When you pass only `--os`, the architecture is that of the host. In both cases the command ignores the `CONTAINER_DEFAULT_PLATFORM` variable.
+
+`container run`, `create`, and `machine create` first use the options to filter the platforms that the image provides. If there are multiple platform candidates, each command then uses `CONTAINER_DEFAULT_PLATFORM`, or `linux` and the host architecture if the variable is undefined, to select the platform for the container.
