@@ -575,6 +575,14 @@ let package = Package(
             ],
             path: "Sources/Services/RuntimeLinux/Server"
         ),
+        .testTarget(
+            name: "ContainerRuntimeLinuxServerTests",
+            dependencies: [
+                .product(name: "Containerization", package: "containerization"),
+                .product(name: "SystemPackage", package: "swift-system"),
+                "ContainerRuntimeLinuxServer",
+            ]
+        ),
         .target(
             name: "ContainerRuntimeClient",
             dependencies: [
