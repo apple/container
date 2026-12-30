@@ -232,6 +232,7 @@ public actor RuntimeService {
             }
 
             // Dynamically configure the DNS nameserver from a network if no explicit configuration
+            var usesDefaultNameservers = false
             if let dns = config.dns, dns.nameservers.isEmpty {
                 let defaultNameservers = self.getDefaultNameservers(from: attachments)
                 if !defaultNameservers.isEmpty {
@@ -241,6 +242,7 @@ public actor RuntimeService {
                         searchDomains: dns.searchDomains,
                         options: dns.options
                     )
+                    usesDefaultNameservers = true
                 }
             }
 
@@ -283,14 +285,18 @@ public actor RuntimeService {
                 czConfig.process.stdin = stdin
                 // NOTE: We can support a user providing new entries eventually, but for now craft
                 // a default /etc/hosts.
+                let hostname = czConfig.hostname ?? id
                 var hostsEntries = [Hosts.Entry.localHostIPV4()]
                 if !interfaces.isEmpty {
                     let primaryIfaceAddr = interfaces[0].ipv4Address
                     hostsEntries.append(
                         Hosts.Entry(
                             ipAddress: primaryIfaceAddr.address.description,
-                            hostnames: [czConfig.hostname ?? id],
+                            hostnames: [hostname],
                         ))
+                }
+                if usesDefaultNameservers {
+                    hostsEntries += Self.hostEntries(excluding: ["localhost", hostname], log: self.log)
                 }
                 czConfig.hosts = Hosts(entries: hostsEntries)
                 czConfig.bootLog = BootLog.file(path: bundle.bootlog, append: true)
@@ -1325,6 +1331,23 @@ public actor RuntimeService {
         }
 
         try Self.configureInitialProcess(czConfig: &czConfig, config: config)
+    }
+
+    /// Returns the entries of the host's `/etc/hosts` to repeat in a container that uses the default nameservers.
+    ///
+    /// The container is still useful without these entries, so a failure is logged and doesn't keep it from starting.
+    private static func hostEntries(excluding excludedNames: Set<String>, log: Logger) -> [Hosts.Entry] {
+        do {
+            return try HostsFile.containerEntries(excluding: excludedNames)
+        } catch {
+            log.warning(
+                "not adding the host's hosts file entries to the container",
+                metadata: [
+                    "path": "\(HostsFile.hostPath)",
+                    "error": "\(error)",
+                ])
+            return []
+        }
     }
 
     private nonisolated func getDefaultNameservers(from attachments: [Attachment]) -> [String] {

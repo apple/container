@@ -478,6 +478,25 @@ struct TestCLIRunCommand {
         }
     }
 
+    /// The host's hosts file entries are only repeated in containers that use the default nameserver.
+    @Test func testRunExplicitNameserverHostsEntries() async throws {
+        try await ContainerFixture.with { f in
+            let image = alpine.rawValue
+            let c = "\(f.testID)-c"
+            try await f.doLongRun(name: c, image: image, args: ["--dns", "8.8.8.8"], autoRemove: false, waitUntilRunning: true)
+            f.addCleanup {
+                try? f.doStop(c)
+                try? f.doRemove(c)
+            }
+
+            let inspect = try f.inspectContainer(c)
+            let ip = inspect.networks[0].ipv4Address.address.description
+
+            let output = try f.doExec(c, cmd: ["cat", "/etc/hosts"])
+            #expect(output.split(separator: "\n") == ["127.0.0.1 localhost", "\(ip) \(c)"])
+        }
+    }
+
     @Test func testPrivilegedPortError() async throws {
         try #require(geteuid() != 0)
         try await ContainerFixture.with { f in

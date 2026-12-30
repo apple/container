@@ -78,6 +78,29 @@ configuration entirely. The top-level [`[dns]`](./container-system-config.md#dns
 configures the internal DNS domain used by the host and API server. Restart the daemon
 (`container system stop && container system start`) for changes to take effect.
 
+## Resolve names from your Mac's `/etc/hosts`
+
+A container that uses the default nameserver also gets the entries of your Mac's
+`/etc/hosts`, so a name that you define there resolves to the same address in the
+container. The entries are added to the container's own `/etc/hosts` each time it starts.
+Restart the container to pick up a change.
+
+Some entries are left out:
+
+- Addresses that have a different meaning inside a container, such as `127.0.0.1`, `::1`,
+  `0.0.0.0` and link-local addresses. To reach a service that listens on your Mac's
+  loopback address, see [Host integration](./host-integration.md).
+- The names `localhost` and the container's own hostname.
+
+Nothing is added when you set a nameserver, with `--dns` or in `config.toml`, or when you
+use `--no-dns`.
+
+> [!NOTE]
+> Tools that query the nameserver directly, such as `dig` and `nslookup`, don't read
+> `/etc/hosts`. For a name in your Mac's `/etc/hosts`, the DNS proxy that macOS provides to
+> containers replies `SERVFAIL`. See
+> [apple/container#2696](https://github.com/apple/container/issues/2696).
+
 ## Container-to-container networking
 
 From one container, use another container's DNS name to reach a service it exposes.
