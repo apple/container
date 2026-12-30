@@ -60,12 +60,14 @@ extension Application {
             config.executable = executable
             config.arguments = [String](self.arguments.dropFirst())
             config.terminal = tty
-            config.environment.append(
-                contentsOf: try Parser.allEnv(
-                    imageEnvs: [],
-                    envFiles: self.processFlags.envFile,
-                    envs: self.processFlags.env
-                ))
+            // Route the inherited environment through allEnv as the base layer so
+            // --env/--env-file entries override inherited variables with the same
+            // key instead of being appended after them (getenv returns the first).
+            config.environment = try Parser.allEnv(
+                imageEnvs: config.environment,
+                envFiles: self.processFlags.envFile,
+                envs: self.processFlags.env
+            )
 
             if let cwd = self.processFlags.cwd {
                 config.workingDirectory = cwd
