@@ -14,6 +14,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import ContainerizationError
 import DNSServer
 import Testing
 
@@ -359,5 +360,38 @@ struct AttachmentAllocatorTest {
 
         #expect(try await allocator.match(name: "two-alias.test.") == nil)
         #expect(try await allocator.match(name: "one-alias.test.")?.index == first)
+    }
+
+    @Test func testAllocateRequestedIndex() async throws {
+        let allocator = try AttachmentAllocator(lower: 100, size: 10)
+
+        #expect(try await allocator.allocate(hostname: "host1", index: 105) == 105)
+        // Same hostname and index again returns it.
+        #expect(try await allocator.allocate(hostname: "host1", index: 105) == 105)
+        // Unrequested allocations skip it.
+        for i in 0..<9 {
+            #expect(try await allocator.allocate(hostname: "other\(i)") != 105)
+        }
+    }
+
+    @Test func testAllocateRequestedIndexErrors() async throws {
+        let allocator = try AttachmentAllocator(lower: 100, size: 10)
+        try await allocator.allocate(hostname: "host1", index: 105)
+
+        let cases: [(hostname: String, index: UInt32, code: ContainerizationError.Code)] = [
+            ("host2", 105, .exists),
+            ("host1", 106, .exists),
+            ("host3", 99, .invalidArgument),
+            ("host3", 110, .invalidArgument),
+        ]
+        for c in cases {
+            let error = await #expect(throws: ContainerizationError.self) {
+                try await allocator.allocate(hostname: c.hostname, index: c.index)
+            }
+            #expect(error?.code == c.code)
+        }
+        // A failed request leaves the hostname free.
+        #expect(try await allocator.lookup(hostname: "host2") == nil)
+        #expect(try await allocator.allocate(hostname: "host2", index: 106) == 106)
     }
 }

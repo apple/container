@@ -48,11 +48,26 @@ public struct AttachmentOptions: Codable, Sendable {
     /// name below it. The list is empty when the attachment has no aliases.
     public let aliases: [String]
 
-    public init(hostname: String, macAddress: MACAddress? = nil, mtu: UInt32? = nil, aliases: [String] = []) {
+    /// The IPv4 address requested for the attachment (optional); the network allocates one when nil.
+    public let ipv4Address: IPv4Address?
+
+    /// The IPv6 address requested for the attachment (optional); the network derives one when nil.
+    public let ipv6Address: IPv6Address?
+
+    public init(
+        hostname: String,
+        macAddress: MACAddress? = nil,
+        mtu: UInt32? = nil,
+        aliases: [String] = [],
+        ipv4Address: IPv4Address? = nil,
+        ipv6Address: IPv6Address? = nil
+    ) {
         self.hostname = hostname
         self.macAddress = macAddress
         self.mtu = mtu
         self.aliases = aliases
+        self.ipv4Address = ipv4Address
+        self.ipv6Address = ipv6Address
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -60,6 +75,8 @@ public struct AttachmentOptions: Codable, Sendable {
         case macAddress
         case mtu
         case aliases
+        case ipv4Address
+        case ipv6Address
     }
 
     // Configurations stored before aliases existed have no `aliases` key, and decode with none.
@@ -69,6 +86,8 @@ public struct AttachmentOptions: Codable, Sendable {
         self.macAddress = try container.decodeIfPresent(MACAddress.self, forKey: .macAddress)
         self.mtu = try container.decodeIfPresent(UInt32.self, forKey: .mtu)
         self.aliases = try container.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        self.ipv4Address = try container.decodeIfPresent(IPv4Address.self, forKey: .ipv4Address)
+        self.ipv6Address = try container.decodeIfPresent(IPv6Address.self, forKey: .ipv6Address)
     }
 
     // The key is left out when there are no aliases, so a configuration without them is stored as it was before.
@@ -80,6 +99,8 @@ public struct AttachmentOptions: Codable, Sendable {
         if !aliases.isEmpty {
             try container.encode(aliases, forKey: .aliases)
         }
+        try container.encodeIfPresent(ipv4Address, forKey: .ipv4Address)
+        try container.encodeIfPresent(ipv6Address, forKey: .ipv6Address)
     }
 }
 

@@ -70,16 +70,26 @@ extension NetworkClient {
     ///
     /// - Parameter aliases: Additional names that resolve to the attachment, in their normalized
     ///   string form.
+    /// - Parameter ipv4Address: The IPv4 address to reserve instead of allocating one.
+    /// - Parameter ipv6Address: The IPv6 address to use instead of deriving one.
     public func allocate(
         hostname: String,
         macAddress: MACAddress? = nil,
         aliases: [String] = [],
+        ipv4Address: IPv4Address? = nil,
+        ipv6Address: IPv6Address? = nil,
         on session: XPCClientSession
     ) async throws -> (attachment: Attachment, additionalData: XPCMessage?) {
         let request = XPCMessage(route: NetworkRoutes.allocate.rawValue)
         request.set(key: NetworkKeys.hostname.rawValue, value: hostname)
         if let macAddress = macAddress {
             request.set(key: NetworkKeys.macAddress.rawValue, value: macAddress.description)
+        }
+        if let ipv4Address {
+            request.set(key: NetworkKeys.ipv4Address.rawValue, value: ipv4Address.description)
+        }
+        if let ipv6Address {
+            request.set(key: NetworkKeys.ipv6Address.rawValue, value: ipv6Address.description)
         }
         if !aliases.isEmpty {
             try request.setAliases(aliases)

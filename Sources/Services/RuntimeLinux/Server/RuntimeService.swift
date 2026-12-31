@@ -199,6 +199,8 @@ public actor RuntimeService {
                         hostname: attachmentConfig.options.hostname,
                         macAddress: attachmentConfig.options.macAddress,
                         aliases: attachmentConfig.options.aliases,
+                        ipv4Address: attachmentConfig.options.ipv4Address,
+                        ipv6Address: attachmentConfig.options.ipv6Address,
                         on: session
                     )
                     if let mtu = attachmentConfig.options.mtu {
@@ -218,11 +220,30 @@ public actor RuntimeService {
                             .internalError,
                             message: "no available interface strategy for network \(attachment.network), plugin=\(info.plugin) variant=\(attachment.variant ?? "nil")")
                     }
-                    let interface = try iStrategy.toInterface(
+                    var interface = try iStrategy.toInterface(
                         attachment: attachment,
                         interfaceIndex: index,
                         additionalData: additionalData
                     )
+                    // Only NATInterface can set a static IPv6 address in the guest.
+                    if let requested = attachmentConfig.options.ipv6Address {
+                        guard var nat = interface as? NATInterface else {
+                            throw ContainerizationError(
+                                .unsupported,
+                                message: "network \(attachment.network) cannot set a requested IPv6 address in the guest")
+                        }
+                        guard let ipv6Address = attachment.ipv6Address, ipv6Address.address == requested else {
+                            throw ContainerizationError(
+                                .internalError,
+                                message: "network \(attachment.network) did not assign the requested IPv6 address \(requested)")
+                        }
+                        nat.ipv6Address = ipv6Address
+                        // A static address turns off router advertisements in the guest; route through the vmnet host.
+                        if index == 0 {
+                            nat.ipv6Gateway = IPv6Address(ipv6Address.lower.value + 1)
+                        }
+                        interface = nat
+                    }
                     attachments.append(attachment)
                     interfaces.append(interface)
                 }

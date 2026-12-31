@@ -27,11 +27,17 @@ public protocol NetworkService: Sendable {
     /// Register a hostname and aliases that resolve to it, and allocate associated addresses.
     ///
     /// Each alias is in its normalized string form: an exact name, or a name with a leading dot that
-    /// matches every name below it.
+    /// matches every name below it. A requested IPv4 address is reserved exactly, and a requested IPv6
+    /// address replaces the one derived from the MAC address.
+    ///
+    /// - Throws: `.exists` if a requested address is in use by another hostname, and `.invalidArgument`
+    ///   if it is not a usable host address of the network's subnet.
     func allocate(
         hostname: String,
         macAddress: MACAddress?,
         aliases: [String],
+        ipv4Address: IPv4Address?,
+        ipv6Address: IPv6Address?,
         session: XPCServerSession
     ) async throws -> (attachment: Attachment, additionalData: XPCMessage?)
 

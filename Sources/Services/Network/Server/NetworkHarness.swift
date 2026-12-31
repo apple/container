@@ -43,11 +43,19 @@ public actor NetworkHarness: Sendable {
             .map { try MACAddress($0) }
 
         let aliases = try message.aliases()
+        let ipv4Address =
+            try message.string(key: NetworkKeys.ipv4Address.rawValue)
+            .map { try IPv4Address($0) }
+        let ipv6Address =
+            try message.string(key: NetworkKeys.ipv6Address.rawValue)
+            .map { try IPv6Address($0) }
 
         let (attachment:attachment, additionalData:additionalData) = try await service.allocate(
             hostname: hostname,
             macAddress: macAddress,
             aliases: aliases,
+            ipv4Address: ipv4Address,
+            ipv6Address: ipv6Address,
             session: session
         )
 
