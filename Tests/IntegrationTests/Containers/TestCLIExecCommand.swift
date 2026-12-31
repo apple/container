@@ -34,6 +34,22 @@ struct TestCLIExecCommand {
         }
     }
 
+    @Test func testExecOverridesInheritedEnvironment() async throws {
+        try await ContainerFixture.with { f in
+            let name = "\(f.testID)-c"
+            try await f.doLongRun(name: name, containerEnv: ["MODE": "development", "KEEP": "yes"], waitUntilRunning: true)
+            f.addCleanup { try? f.doStop(name) }
+
+            let output = try f.run(["exec", "-e", "MODE=production", name, "env"]).check().output
+            let entries = output.split(separator: "\n")
+            #expect(entries.filter { $0.hasPrefix("MODE=") } == ["MODE=production"])
+            #expect(entries.contains("KEEP=yes"))
+
+            let inherited = try f.doExec(name, cmd: ["env"])
+            #expect(inherited.split(separator: "\n").filter { $0.hasPrefix("MODE=") } == ["MODE=development"])
+        }
+    }
+
     @Test func testExecDetach() async throws {
         try await ContainerFixture.with { f in
             let image = WarmupImage.alpine320.rawValue

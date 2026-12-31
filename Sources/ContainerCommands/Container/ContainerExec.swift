@@ -60,12 +60,13 @@ extension Application {
             config.executable = executable
             config.arguments = [String](self.arguments.dropFirst())
             config.terminal = tty
-            config.environment.append(
-                contentsOf: try Parser.allEnv(
-                    imageEnvs: [],
+            if !processFlags.envFile.isEmpty || !processFlags.env.isEmpty {
+                config.environment = try Parser.allEnv(
+                    imageEnvs: config.environment,
                     envFiles: self.processFlags.envFile,
                     envs: self.processFlags.env
-                ))
+                )
+            }
 
             if let cwd = self.processFlags.cwd {
                 config.workingDirectory = cwd
