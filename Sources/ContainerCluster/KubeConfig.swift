@@ -63,6 +63,8 @@ struct Cluster: Codable {
         case certificateAuthority = "certificate-authority"
         case certificateAuthorityData = "certificate-authority-data"
         case proxyURL = "proxy-url"
+        case disableCompression = "disable-compression"
+        case minConnectionPoolSize = "min-connection-pool-size"
     }
 
     var server: String
@@ -71,6 +73,8 @@ struct Cluster: Codable {
     var certificateAuthority: String?
     var certificateAuthorityData: String?
     var proxyURL: String?
+    var disableCompression: Bool?
+    var minConnectionPoolSize: Int?
 }
 
 // MARK: - NamedContext
@@ -109,10 +113,11 @@ struct AuthInfo: Codable {
         case clientKey = "client-key"
         case clientKeyData = "client-key-data"
         case token
-        case tokenFile = "token-file"
-        case impersonate
-        case impersonateGroups = "impersonate-groups"
-        case impersonateUserExtra = "impersonate-user-extra"
+        case tokenFile
+        case impersonate = "as"
+        case impersonateUID = "as-uid"
+        case impersonateGroups = "as-groups"
+        case impersonateUserExtra = "as-user-extra"
         case username
         case password
         case authProvider = "auth-provider"
@@ -126,8 +131,9 @@ struct AuthInfo: Codable {
     var token: String?
     var tokenFile: String?
     var impersonate: String?
-    var impersonateGroups: [String]?
-    var impersonateUserExtra: [String: String]?
+    var impersonateUID: String?
+    var impersonateGroups: [String?]?
+    var impersonateUserExtra: [String: [String?]?]?
     var username: String?
     var password: String?
     var authProvider: AuthProviderConfig?

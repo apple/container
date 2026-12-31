@@ -50,6 +50,114 @@ private func makeConfig(clusterName: String, server: String = "https://127.0.0.1
     return config
 }
 
+/// A kubeconfig with the settings that `kubectl config view --raw` shows for a user that reads its token
+/// from a file, and for a user that impersonates another one.
+private let tokenFileAndImpersonationYAML = """
+    apiVersion: v1
+    kind: Config
+    clusters:
+    - name: staging
+      cluster:
+        server: https://9.10.11.12
+        disable-compression: true
+        min-connection-pool-size: 4
+    contexts:
+    - name: staging
+      context:
+        cluster: staging
+        user: ci
+    current-context: staging
+    users:
+    - name: ci
+      user:
+        tokenFile: /var/run/secrets/staging-token
+    - name: viewer
+      user:
+        token: abc
+        as: jane
+        as-uid: "1001"
+        as-groups:
+        - viewers
+        as-user-extra:
+          reason:
+          - audit
+          - debug
+    """
+
+/// Checks the YAML keys rather than a decoded `KubeConfig`, which cannot show a key that it does not know.
+private func expectTokenFileAndImpersonation(inFileAt path: FilePath) throws {
+    let yaml = try String(contentsOfFile: path.string, encoding: .utf8)
+    let root = try #require(try Yams.compose(yaml: yaml))
+
+    #expect(root["clusters"]?[0]?["cluster"]?["disable-compression"]?.bool == true)
+    #expect(root["clusters"]?[0]?["cluster"]?["min-connection-pool-size"]?.int == 4)
+    #expect(root["users"]?[0]?["user"]?["tokenFile"]?.string == "/var/run/secrets/staging-token")
+
+    let viewer = try #require(root["users"]?[1]?["user"])
+    #expect(viewer["token"]?.string == "abc")
+    #expect(viewer["as"]?.string == "jane")
+    #expect(viewer["as-uid"]?.string == "1001")
+    #expect(viewer["as-uid"]?.scalar?.style != .plain)  // still quoted: kubectl rejects a number here
+    #expect(viewer["as-groups"]?.array().map(\.string) == ["viewers"])
+    #expect(viewer["as-user-extra"]?["reason"]?.array().map(\.string) == ["audit", "debug"])
+}
+
+/// Strings that kubectl reads as a boolean or a number when they have no quotes.
+private let ambiguousStringsYAML = """
+    apiVersion: v1
+    kind: Config
+    users:
+    - name: "n"
+      user:
+        token: "-.5"
+        as: "y"
+        as-groups:
+        - "N"
+        as-user-extra:
+          "0123":
+          - "Y"
+          "yes":
+          - audit
+    """
+
+private func expectQuotedAmbiguousStrings(inFileAt path: FilePath) throws {
+    let yaml = try String(contentsOfFile: path.string, encoding: .utf8)
+    for quoted in ["name: 'n'", "token: '-.5'", "as: 'y'", "- 'N'", "'0123':", "- 'Y'", "'yes':"] {
+        #expect(yaml.contains(quoted))
+    }
+    #expect(yaml.contains("- audit"))  // other strings stay plain
+}
+
+/// `kubectl config view --raw` writes `null` for an extra key without values.
+private let nullImpersonationYAML = """
+    apiVersion: v1
+    kind: Config
+    users:
+    - name: dev
+      user:
+        token: old
+    - name: viewer
+      user:
+        as: jane
+        as-groups:
+        - null
+        - viewers
+        as-user-extra:
+          reason: null
+          scope:
+          - null
+          - "null"
+    """
+
+private func expectNullImpersonation(inFileAt path: FilePath) throws {
+    let yaml = try String(contentsOfFile: path.string, encoding: .utf8)
+    #expect(!yaml.contains("token: old"))  // the operation did not stop at the null values
+    let viewer = try #require(try Yams.compose(yaml: yaml)?["users"]?[0]?["user"])
+    #expect(viewer["as-groups"]?.array() == [Node("null", Tag(.null)), "viewers"])
+    #expect(viewer["as-user-extra"]?["reason"] == Node("null", Tag(.null)))
+    #expect(viewer["as-user-extra"]?["scope"]?.array() == [Node("null", Tag(.null)), Node("null", Tag(.str))])
+}
+
 private let log = Logger(label: "test")
 
 // MARK: - Round-trip fidelity
@@ -372,6 +480,39 @@ struct MergeConfigTests {
         #expect(stagingUser.authInfo.token == "verysecrettoken")
     }
 
+    @Test func mergePreservesTokenFileAndImpersonation() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try tokenFileAndImpersonationYAML.write(toFile: path.string, atomically: true, encoding: .utf8)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        try expectTokenFileAndImpersonation(inFileAt: path)
+    }
+
+    @Test func mergeQuotesAmbiguousStrings() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try ambiguousStringsYAML.write(toFile: path.string, atomically: true, encoding: .utf8)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        try expectQuotedAmbiguousStrings(inFileAt: path)
+    }
+
+    @Test func mergePreservesNullImpersonationValues() throws {
+        let (path, cleanup) = try makeTempFile()
+        defer { cleanup() }
+
+        try nullImpersonationYAML.write(toFile: path.string, atomically: true, encoding: .utf8)
+
+        try ClusterHelper.mergeConfig(makeConfig(clusterName: "dev"), containerId: "dev", targetPath: path, log: log)
+
+        try expectNullImpersonation(inFileAt: path)
+    }
+
     @Test func mergeReplacesExistingEntryWithSameName() throws {
         let (path, cleanup) = try makeTempFile()
         defer { cleanup() }
@@ -666,6 +807,27 @@ struct KubeconfigEnvTests {
                 if let original { setenv("KUBECONFIG", original, 1) } else { unsetenv("KUBECONFIG") }
             }
             try body(tmp)
+        }
+
+        @Test func preservesTokenFileAndImpersonation() throws {
+            try withKubeconfigFile(contents: tokenFileAndImpersonationYAML) { path in
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+                try expectTokenFileAndImpersonation(inFileAt: path)
+            }
+        }
+
+        @Test func quotesAmbiguousStrings() throws {
+            try withKubeconfigFile(contents: ambiguousStringsYAML) { path in
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+                try expectQuotedAmbiguousStrings(inFileAt: path)
+            }
+        }
+
+        @Test func preservesNullImpersonationValues() throws {
+            try withKubeconfigFile(contents: nullImpersonationYAML) { path in
+                try ClusterHelper.removeConfig(containerId: "dev", log: log)
+                try expectNullImpersonation(inFileAt: path)
+            }
         }
 
         @Test func noopOnZeroByteFileLeavesFileUntouched() throws {

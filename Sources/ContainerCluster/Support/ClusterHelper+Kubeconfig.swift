@@ -208,6 +208,31 @@ extension ClusterHelper {
         return try YAMLDecoder().decode(KubeConfig.self, from: yaml)
     }
 
+    /// Encodes `config` and quotes the strings that kubectl would read as a boolean, a number or null.
+    ///
+    /// `YAMLEncoder` never quotes a mapping key, and it leaves values such as `n` and `-.5` plain.
+    private static func encodeKubeConfig(_ config: KubeConfig) throws -> String {
+        let yaml = try YAMLEncoder().encode(config)
+        guard let root = try Yams.compose(yaml: yaml) else { return yaml }
+        return try Yams.serialize(node: quoteAmbiguousStrings(in: root))
+    }
+
+    private static func quoteAmbiguousStrings(in node: Node, isKey: Bool = false) -> Node {
+        switch node {
+        case .mapping(let mapping):
+            let pairs = mapping.map { (quoteAmbiguousStrings(in: $0.key, isKey: true), quoteAmbiguousStrings(in: $0.value)) }
+            return Node(pairs, mapping.tag, mapping.style)
+        case .sequence(let sequence):
+            return Node(sequence.map { quoteAmbiguousStrings(in: $0) }, sequence.tag, sequence.style)
+        case .scalar(let scalar) where scalar.style == .plain && (isKey || node.tag == Tag(.str)):
+            // The pattern covers the strings that Yams leaves plain and kubectl reads as a boolean or a number.
+            guard node.tag != Tag(.str) || scalar.string.wholeMatch(of: /[yYnN]|[-+]?[._]*[0-9].*/) != nil else { return node }
+            return Node(scalar.string, Tag(.str), .singleQuoted)
+        default:
+            return node
+        }
+    }
+
     static func mergeConfig(_ config: KubeConfig, containerId: String, targetPath: FilePath? = nil, setCurrentContext: Bool = false, log: Logger) throws {
         let path = targetPath ?? resolveKubeconfigMergePath()
         log.info("Writing kubeconfig", metadata: ["cluster": "\(containerId)", "path": "\(path)"])
@@ -233,7 +258,7 @@ extension ClusterHelper {
             existing.currentContext = containerId
         }
 
-        let output = try YAMLEncoder().encode(existing)
+        let output = try encodeKubeConfig(existing)
         try writeKubeconfig(output, to: path)
     }
 
@@ -267,7 +292,7 @@ extension ClusterHelper {
             updated.currentContext = nil
         }
 
-        let output = try YAMLEncoder().encode(updated)
+        let output = try encodeKubeConfig(updated)
         try writeKubeconfig(output, to: path)
     }
 }
