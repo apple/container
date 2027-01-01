@@ -201,12 +201,31 @@ public struct Parser {
         }
         combined.append(contentsOf: Parser.env(envList: envs))
 
-        let deduped = combined.reduce(into: [String: String](minimumCapacity: combined.count)) { map, entry in
+        // Deduplicate while preserving order: later values override earlier ones,
+        // but the position of the first occurrence is kept.
+        var seenKeys: Set<String> = []
+        var result: [String] = []
+        result.reserveCapacity(combined.count)
+
+        // Process in reverse to find the last value for each key,
+        // then reverse again to preserve first-occurrence order.
+        var lastValues: [String: String] = [:]
+        for entry in combined.reversed() {
             let key = String(entry.split(separator: "=", maxSplits: 1).first ?? Substring(entry))
-            map[key] = entry
+            if lastValues[key] == nil {
+                lastValues[key] = entry
+            }
         }
 
-        return deduped.map { $0.value }
+        // Now build result in original order, using the last value for each key
+        for entry in combined {
+            let key = String(entry.split(separator: "=", maxSplits: 1).first ?? Substring(entry))
+            if seenKeys.insert(key).inserted {
+                result.append(lastValues[key]!)
+            }
+        }
+
+        return result
     }
 
     public static func envFile(path: String) throws -> [String] {
