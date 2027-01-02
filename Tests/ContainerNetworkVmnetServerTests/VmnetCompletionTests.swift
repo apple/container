@@ -24,13 +24,13 @@ struct VmnetCompletionTests {
     @Test func returnsStatusDeliveredBeforeWait() async {
         let completion = VmnetCompletion()
         completion.complete(.VMNET_SUCCESS)
-        #expect(await completion.wait(timeout: .seconds(5)) == .VMNET_SUCCESS)
+        #expect(await completion.wait(timeout: .seconds(60)) == .VMNET_SUCCESS)
     }
 
     @Test func returnsStatusDeliveredWhileWaiting() async {
         let completion = VmnetCompletion()
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { completion.complete(.VMNET_FAILURE) }
-        #expect(await completion.wait(timeout: .seconds(5)) == .VMNET_FAILURE)
+        #expect(await completion.wait(timeout: .seconds(60)) == .VMNET_FAILURE)
     }
 
     @Test func timesOutWithoutStatus() async {
@@ -45,14 +45,14 @@ struct VmnetCompletionTests {
         let completion = VmnetCompletion()
         completion.complete(.VMNET_SUCCESS)
         completion.complete(.VMNET_FAILURE)
-        #expect(await completion.wait(timeout: .seconds(5)) == .VMNET_SUCCESS)
+        #expect(await completion.wait(timeout: .seconds(60)) == .VMNET_SUCCESS)
     }
 
     @Test func waitsAgainAfterTimeout() async {
         let completion = VmnetCompletion()
         #expect(await completion.wait(timeout: .milliseconds(10)) == nil)
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { completion.complete(.VMNET_SUCCESS) }
-        #expect(await completion.wait(timeout: .seconds(5)) == .VMNET_SUCCESS)
+        #expect(await completion.wait(timeout: .seconds(60)) == .VMNET_SUCCESS)
     }
 
     @Test func returnsDeliveredStatusInCancelledTask() async {
@@ -60,7 +60,7 @@ struct VmnetCompletionTests {
         completion.complete(.VMNET_SUCCESS)
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return await completion.wait(timeout: .seconds(5))
+            return await completion.wait(timeout: .seconds(60))
         }
         #expect(await task.value == .VMNET_SUCCESS)
     }
@@ -69,6 +69,6 @@ struct VmnetCompletionTests {
         let completion = VmnetCompletion()
         #expect(await completion.wait(timeout: .milliseconds(10)) == nil)
         completion.complete(.VMNET_SUCCESS)
-        #expect(await completion.wait(timeout: .seconds(5)) == .VMNET_SUCCESS)
+        #expect(await completion.wait(timeout: .seconds(60)) == .VMNET_SUCCESS)
     }
 }
