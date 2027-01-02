@@ -37,4 +37,24 @@ struct BuildExportTests {
 
         #expect(export.additionalFields["name"] == "example.com/app:tag=v1")
     }
+
+    @Test
+    func localExportUsesExistingDirectory() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("local-export-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let export = try Builder.BuildExport(from: "type=local,dest=\(dir.path)")
+        #expect(export.destination?.path == dir.path)
+    }
+
+    @Test
+    func tarExportStillUsesNumberedArchiveInsideExistingDirectory() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tar-export-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let export = try Builder.BuildExport(from: "type=tar,dest=\(dir.path)")
+        #expect(export.destination?.path == dir.appendingPathComponent("out.tar").path)
+    }
 }

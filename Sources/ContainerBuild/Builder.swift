@@ -188,6 +188,7 @@ public struct Builder: Sendable {
 
         public init(from input: String) throws {
             var typeValue: String?
+            var destinationRaw: String?
             var destinationValue: URL?
             var additionalFields: [String: String] = [:]
 
@@ -203,7 +204,7 @@ public struct Builder: Sendable {
                 case "type":
                     typeValue = value
                 case "dest":
-                    destinationValue = try Self.resolveDestination(dest: value)
+                    destinationRaw = value
                 default:
                     additionalFields[key] = value
                 }
@@ -211,6 +212,10 @@ public struct Builder: Sendable {
 
             guard let type = typeValue else {
                 throw Builder.Error.invalidExport(input, "type field is required")
+            }
+
+            if let destinationRaw {
+                destinationValue = try Self.resolveDestination(dest: destinationRaw, type: type)
             }
 
             switch type {
@@ -250,7 +255,7 @@ public struct Builder: Sendable {
             }
         }
 
-        static func resolveDestination(dest: String) throws -> URL {
+        static func resolveDestination(dest: String, type: String = "tar") throws -> URL {
             let destination = URL(fileURLWithPath: dest)
             let fileManager = FileManager.default
 
@@ -259,6 +264,11 @@ public struct Builder: Sendable {
                 let isDir = resourceValues.isDirectory
                 if isDir != nil && isDir == false {
                     throw Builder.Error.invalidExport(dest, "dest path already exists")
+                }
+
+                // A local export writes files into the destination directory itself.
+                if type == "local" {
+                    return destination
                 }
 
                 var finalDestination = destination.appendingPathComponent("out.tar")

@@ -367,7 +367,7 @@ extension BuildOptions {
                             guard FileManager.default.fileExists(atPath: localDir.path) else {
                                 throw ContainerizationError(.invalidArgument, message: "expected local output not found")
                             }
-                            try FileManager.default.copyItem(at: localDir, to: dest)
+                            try Self.copyLocalExport(from: localDir, to: dest)
                             finalMessage = dest.absolutePath()
                         default:
                             throw ContainerizationError(.invalidArgument, message: "invalid exporter \(exp.rawValue)")
@@ -382,6 +382,54 @@ extension BuildOptions {
             }
         } catch {
             throw NSError(domain: "Build", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(error)"])
+        }
+    }
+
+    static func copyLocalExport(from source: URL, to destination: URL) throws {
+        let fileManager = FileManager.default
+        var isDirectory: ObjCBool = false
+        if !fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory) {
+            try fileManager.copyItem(at: source, to: destination)
+            return
+        }
+        guard isDirectory.boolValue else {
+            throw ContainerizationError(.invalidArgument, message: "local export destination exists and is not a directory")
+        }
+        try mergeLocalExport(from: source, to: destination)
+    }
+
+    private static func mergeLocalExport(from source: URL, to destination: URL) throws {
+        let fileManager = FileManager.default
+        let items = try fileManager.contentsOfDirectory(
+            at: source,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: []
+        )
+        for item in items {
+            let target = destination.appendingPathComponent(item.lastPathComponent)
+            let sourceValues = try item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if fileManager.fileExists(atPath: target.path) {
+                let targetValues = try target.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if targetValues.isSymbolicLink == true {
+                    try fileManager.removeItem(at: target)
+                    try fileManager.copyItem(at: item, to: target)
+                    continue
+                }
+                let sourceIsDirectory = sourceValues.isDirectory == true && sourceValues.isSymbolicLink != true
+                let targetIsDirectory = targetValues.isDirectory == true
+                if sourceIsDirectory && targetIsDirectory {
+                    try mergeLocalExport(from: item, to: target)
+                    continue
+                }
+                if sourceIsDirectory != targetIsDirectory {
+                    throw ContainerizationError(
+                        .invalidArgument,
+                        message: "cannot replace \(target.path) because a file and a directory share that name"
+                    )
+                }
+                try fileManager.removeItem(at: target)
+            }
+            try fileManager.copyItem(at: item, to: target)
         }
     }
 }
